@@ -237,9 +237,15 @@
       document.getElementById('sample-note').textContent = s?.note ?? '';
       if (!s) return;
       const url = `samples/${s.file}`;
-      const res = await fetch(url);
-      if (res.ok) play(await res.arrayBuffer(), s.file, url);
-      else document.getElementById('info').textContent = `${url}: HTTP ${res.status}`;
+      // 読めなかったときは、説明の欄に出す（info は、再生中のムービーが毎フレーム書き換える）。
+      // 黙っていると、前の表示のままで、切り替わらないように見える。
+      try {
+        const res = await fetch(url);
+        if (res.ok) play(await res.arrayBuffer(), s.file, url);
+        else document.getElementById('sample-note').textContent = `${url}: HTTP ${res.status}`;
+      } catch (e) {
+        document.getElementById('sample-note').textContent = `${url}: 読み込めませんでした（${e.message}）`;
+      }
     });
     document.getElementById('samples').hidden = false;
   } catch { /* 一覧が無い・読めない配信のときは、ファイル選択だけにする */ }
