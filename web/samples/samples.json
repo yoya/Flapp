@@ -1,11 +1,13 @@
 [
-  { "file": "shape-fills.swf", "title": "図形と塗り", "note": "隣り合う塗り、半透明、曲線、線、回転した図形" },
-  { "file": "gradient-spread.swf", "title": "グラデーション", "note": "範囲の外の端の色・折り返し・繰り返し" },
-  { "file": "morph.swf", "title": "モーフ（図形の変形）", "note": "図形の変形の途中を、比率ごとに並べたもの" },
-  { "file": "filter.swf", "title": "フィルタ", "note": "ぼかし・影・光彩・色の変換" },
-  { "file": "button.swf", "title": "ボタン", "note": "マウスを乗せる・押すと見た目が変わるボタン" },
-  { "file": "as-drag.swf", "title": "ドラッグ", "note": "四角を指やマウスでドラッグする（ActionScript 2）" },
-  { "file": "as3-threed.swf", "title": "ActionScript 3 の 3D 変換", "note": "ActionScript 3 のプログラム。結果は下の trace 欄に出ます" },
-  { "file": "as3x-textinput.swf", "title": "文字入力", "note": "文字を入力する欄（ActionScript 3）。タップかクリックして入力します" },
-  { "file": "video-h263.swf", "title": "ビデオ", "note": "H.263 のビデオを埋め込んだ SWF" }
+  {"file": "shape-fills.swf", "title": "図形と塗り", "note": "隣り合う塗り、半透明、曲線、線、回転した図形"},
+  {"file": "gradient-spread.swf", "title": "グラデーション", "note": "範囲の外の端の色・折り返し・繰り返し"},
+  {"file": "morph.swf", "title": "モーフ（図形の変形）", "note": "図形の変形の途中を、比率ごとに並べたもの"},
+  {"file": "filter.swf", "title": "フィルタ", "note": "ぼかし・影・光彩・色の変換"},
+  {"file": "button.swf", "title": "ボタン", "note": "マウスを乗せる・押すと見た目が変わるボタン"},
+  {"file": "as-drag.swf", "title": "ドラッグ", "note": "四角を指やマウスでドラッグする（ActionScript 2）"},
+  {"file": "as3-threed.swf", "title": "ActionScript 3 の 3D 変換", "note": "ActionScript 3 のプログラム。結果は下の trace 欄に出ます"},
+  {"file": "as3x-textinput.swf", "title": "文字入力", "note": "文字を入力する欄（ActionScript 3）。タップかクリックして入力します"},
+  {"file": "text-japanese.swf", "title": "日本語の表示", "note": "ひらがな・カタカナ・漢字・記号と英語が混ざった文（機器のフォントで表示）"},
+  {"file": "video-h263.swf", "title": "ビデオ", "note": "H.263 のビデオを埋め込んだ SWF"},
+  {"file": "sound-scale.swf", "title": "音（ドレミ）", "note": "ドレミファソラシドの音に合わせて四角が光ります。音は、最初にタップかクリックした後から鳴ります"}
 ]

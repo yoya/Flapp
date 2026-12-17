@@ -94,7 +94,7 @@ export function swf({ version, width = 240, height = 160, fps = 12, frames = 1, 
   return Uint8Array.from([...head, ...(zlib ? deflateSync(body) : body)]);
 }
 
-const SetBackgroundColor = (r, g, b) => tag(9, [r, g, b]);
+export const SetBackgroundColor = (r, g, b) => tag(9, [r, g, b]);
 export const ShowFrame = () => tag(1);
 export const End = () => tag(0);
 const DoAction = (actions) => tag(12, [...actions.flat(), 0]);
@@ -368,7 +368,7 @@ function DefineText({ id, version = 1, bounds, matrix: m, records }) {
 }
 
 // DefineEditText（読み取り専用・選択不可）。align: 0 左 / 1 右 / 2 中央。
-function DefineEditText({ id, bounds, fontId, height, color, text, multiline, wordWrap, border, useOutlines, html, align = 0, leading = 0, variable = '' }) {
+export function DefineEditText({ id, bounds, fontId, height, color, text, multiline, wordWrap, border, useOutlines, html, align = 0, leading = 0, variable = '' }) {
   return tag(37, [
     ...u16(id), ...rect(...bounds),
     0x80 | (wordWrap ? 0x40 : 0) | (multiline ? 0x20 : 0) | 0x08 | 0x04 | (fontId !== undefined ? 0x01 : 0),
@@ -1282,7 +1282,7 @@ const soundInfo = ({ stop = false, noMultiple = false, inPoint, outPoint, loops,
   ...(inPoint !== undefined ? u32(inPoint) : []), ...(outPoint !== undefined ? u32(outPoint) : []), ...(loops !== undefined ? u16(loops) : []),
   ...(envelope ? [envelope.length, ...envelope.flatMap((e) => [...u32(e.position), ...u16(e.left), ...u16(e.right)])] : []),
 ];
-const StartSound = (id, info) => tag(15, [...u16(id), ...soundInfo(info)]);
+export const StartSound = (id, info) => tag(15, [...u16(id), ...soundInfo(info)]);
 const mp3 = [...readFileSync(new URL('assets/tone.mp3', import.meta.url))];
 const MP3_SAMPLES = 8064; // tone.mp3 は 576 サンプル × 14 フレーム
 
