@@ -15,6 +15,12 @@
 <h1>Flapp</h1>
 <p>再生 ・ <a href="inspect.html">解析（SWF の中身を表にする）</a></p>
 <p>SWF ファイル（または FLV ファイル）を選ぶか、ここにドロップしてください。<input type="file" id="file" accept=".swf,.flv"></p>
+<p id="samples" hidden>
+  <label>サンプル:
+    <select id="sample"><option value="">選んでください</option></select>
+  </label>
+  <span id="sample-note"></span>
+</p>
 <p>
   <label>SWF 5 以前の文字コード:
     <select id="encoding">
@@ -220,6 +226,23 @@
     const file = e.dataTransfer.files[0];
     if (file) play(await file.arrayBuffer(), file.name);
   });
+
+  // サンプル: samples/samples.json の一覧から選んで再生する（一覧が読めなければ、選択欄は出さない）。
+  const sample = document.getElementById('sample');
+  try {
+    const list = await (await fetch('samples/samples.json')).json();
+    for (const [i, s] of list.entries()) sample.add(new Option(s.title, i));
+    sample.addEventListener('change', async () => {
+      const s = list[sample.value];
+      document.getElementById('sample-note').textContent = s?.note ?? '';
+      if (!s) return;
+      const url = `samples/${s.file}`;
+      const res = await fetch(url);
+      if (res.ok) play(await res.arrayBuffer(), s.file, url);
+      else document.getElementById('info').textContent = `${url}: HTTP ${res.status}`;
+    });
+    document.getElementById('samples').hidden = false;
+  } catch { /* 一覧が無い・読めない配信のときは、ファイル選択だけにする */ }
 
   // 開発用: ?swf=../test/fixtures/xxx.swf で同じサーバ上のファイルを再生する。
   const param = new URLSearchParams(location.search).get('swf');
