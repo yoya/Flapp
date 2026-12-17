@@ -91,7 +91,7 @@ A working example is [web/embed-demo.html](web/embed-demo.html) (use `?swf=` for
 npm run serve
 ```
 
-Open `http://localhost:8123/web/index.html`, then choose a SWF (or FLV) file or drop it on the page. Without a file, you can also pick one of the bundled SWFs (`web/samples/`: copies of `test/fixtures`, plus two made by `tools/mksamples.js`) from the "サンプル" (sample) menu and play it.
+Open `http://localhost:8123/web/index.html`, then choose a SWF (or FLV) file or drop it on the page. Without a file, you can also pick one of the bundled SWFs (`web/samples/`: copies of `test/fixtures`, plus those made by `tools/mksamples.js`) from the "サンプル" (sample) menu and play it.
 The server exposes the repository root only to this machine (127.0.0.1).
 
 - Sound plays after the page is first clicked or a key is pressed (a browser restriction).

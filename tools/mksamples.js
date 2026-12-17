@@ -66,7 +66,30 @@ function japanese() {
   });
 }
 
-export const samples = { 'sound-scale': scale(), 'text-japanese': japanese() };
+// 絵文字: UTF-16 で 2 単位になる文字・国旗（2 文字の組）・ZWJ でつないだ組・肌の色の修飾を、HTML の書式つきで並べる。
+function emoji() {
+  const text = [
+    '<font size="32"><b>絵文字の表示</b></font>',
+    ...[
+      '顔: 😀 😂 😍 🤔 😭',
+      '食べ物: 🍣 🍜 🍙 🍰 ☕',
+      '国旗: 🇯🇵 🇺🇸 🇬🇧 🇫🇷',
+      '組み合わせ: 👨‍👩‍👧 👍🏽 ❤️ 🎉',
+      '<font color="#cc0000">色つきの文字</font>と絵文字🌸が混ざった文です。',
+    ].map((line) => `<font size="20">${line}</font>`),
+  ].join('<br>');
+  return swf({
+    version: 8, width: 480, height: 240,
+    tags: [
+      SetBackgroundColor(0xff, 0xff, 0xff),
+      DefineEditText({ id: 1, bounds: [0, 8800, 0, 4400], height: 0, color: [0, 0, 0, 255], text, multiline: true, wordWrap: true, html: true }),
+      PlaceObject2({ depth: 1, id: 1, matrix: { tx: 400, ty: 200 } }),
+      ShowFrame(), End(),
+    ],
+  });
+}
+
+export const samples = { 'sound-scale': scale(), 'text-japanese': japanese(), 'text-emoji': emoji() };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const [name, bytes] of Object.entries(samples)) {
