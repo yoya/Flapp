@@ -18,7 +18,7 @@
   .muted { color: var(--muted); }
   .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
   .drop.over { border-color: var(--accent); background: var(--sel); }
-  button, input[type=file] { font: inherit; }
+  button, input[type=file], select { font: inherit; }
   button { border: 1px solid var(--line); background: var(--chip); color: var(--fg); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
   button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
@@ -57,6 +57,9 @@
     <input type="file" id="file" accept=".swf,application/x-shockwave-flash">
     <span class="muted">SWF をここへドラッグするか、ファイルを選ぶと、中身を表にします。読むだけで、実行はしません。</span>
   </div>
+  <p class="hidden" id="samples">
+    <label>サンプル: <select id="sample"><option value="">選んでください</option></select></label>
+  </p>
   <p class="muted" id="status"></p>
 
   <section id="report" class="hidden">
@@ -235,6 +238,24 @@ $('rows').addEventListener('click', (e) => {
   const tr = e.target.closest('tr');
   if (tr) showDetail(report.tags[Number(tr.dataset.i)]);
 });
+
+// サンプル: 再生ページと同じ samples/samples.json の一覧から選んで読む（一覧が読めなければ、選択欄は出さない）。
+try {
+  const list = await (await fetch('samples/samples.json')).json();
+  for (const [i, s] of list.entries()) $('sample').add(new Option(s.title, i));
+  $('sample').addEventListener('change', async () => {
+    const s = list[$('sample').value];
+    if (!s) return;
+    try {
+      const res = await fetch(`samples/${s.file}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await load(new Uint8Array(await res.arrayBuffer()), s.file);
+    } catch (e) { // 配信が止まっているときなど。黙っていると、前の表のままで切り替わらないように見える
+      $('status').innerHTML = `<span class="warn">${esc(`samples/${s.file}`)} を読み込めません: ${esc(e.message)}</span>`;
+    }
+  });
+  $('samples').classList.remove('hidden');
+} catch { /* 一覧が無い・読めない配信のときは、ファイル選択だけにする */ }
 
 // ?src=../test/fixtures/x.swf のように、同じサイトの SWF を直接開ける。
 const src = new URLSearchParams(location.search).get('src');
