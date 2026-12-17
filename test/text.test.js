@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Movie } from '../src/player/movie.js';
+import { layoutRunsOf, parseHtml } from '../src/player/richtext.js';
 import { parseSWF } from '../src/swf/parse.js';
 import { editTextToPaths, parseDefineEditText, parseDefineFont, parseDefineFontInfo, parseDefineText, textToPaths } from '../src/swf/text.js';
 import { fixtures } from '../tools/mkfixtures.js';
@@ -167,4 +168,18 @@ test('<img> の src がライブラリのビットマップの書き出し名な
   const op = field.paths().find((o) => o.kind === 'fill' && o.style.type === 'bitmap');
   assert.equal(op?.style.bitmap, movie.dictionary.get(1));
   assert.equal(op.style.matrix.a, (20 * 20) / 2); // 2 px の画像を 20 px に
+});
+
+test('絵文字（サロゲートペア）: 書式の数は text.length に揃い、書式つきの端末フォントでも 1 文字として描く', () => {
+  const base = {
+    font: 'Times', size: 12, color: 0, bold: false, italic: false, underline: false, url: '', target: '', align: 'left', leftMargin: 0, rightMargin: 0,
+    indent: 0, leading: 0, blockIndent: 0, bullet: false, letterSpacing: 0, kerning: false, display: 'block', tabStops: [],
+  };
+  const { text, fmts } = parseHtml('a😀<b>🎉b</b>', base);
+  assert.equal(text, 'a😀🎉b');
+  assert.equal(fmts.length, text.length); // 絵文字は UTF-16 で 2 つぶん
+  const edit = { bounds: { xmin: 0, xmax: 2000, ymin: 0, ymax: 400 }, color: { r: 0, g: 0, b: 0, a: 255 }, height: 240, multiline: true, text, runs: layoutRunsOf(text, fmts) };
+  const ops = editTextToPaths(edit, () => undefined);
+  assert.equal(ops.map((o) => o.runs.map((r) => r.text).join('')).join(''), 'a😀🎉b'); // 片割れ（孤立したサロゲート）にしない
+  assert.deepEqual(editTextToPaths({ ...edit, runs: undefined, text: 'a😀b' }, () => undefined).map((o) => o.text), ['a😀b']);
 });

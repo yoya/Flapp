@@ -270,7 +270,8 @@ function richText(edit, ops, content, font, glyphOf, outlines) {
   const base = edit.runs[0]?.fmt;
   const chars = [];
   let at = 0;
-  for (const run of edit.runs) for (const unit of run.text) { chars.push({ ch: content[at] ?? unit, f: run.fmt, i: at }); at += unit.length; }
+  // unit は 1 コードポイント（絵文字などは UTF-16 で 2 つぶん）。content[at] だと、その前半分だけになる。
+  for (const run of edit.runs) for (const unit of run.text) { chars.push({ ch: content.slice(at, at + unit.length) || unit, f: run.fmt, i: at }); at += unit.length; }
   const paragraphs = [[]];
   for (const c of chars) {
     if (c.ch === '\r' || c.ch === '\n') paragraphs.push([]);

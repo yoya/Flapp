@@ -156,7 +156,7 @@ export function parseHtml(html, base, { multiline = true, condenseWhite = false,
   const stack = []; // { tag, patch, hidden }
   let block = null; // スタイルシートがあるとき、開いているブロックのタグ（1 つだけ。入れ子では最後に開いたもの。実機で確認）
   const current = () => stack.reduce((fmt, item) => mergeFormat(fmt, item.patch), base);
-  const emit = (s, fmt) => { if (stack.some((item) => item.hidden)) return; for (const ch of s) { text += ch; fmts.push(fmt); } };
+  const emit = (s, fmt) => { if (stack.some((item) => item.hidden)) return; text += s; for (let i = 0; i < s.length; i++) fmts.push(fmt); }; // 書式は UTF-16 の 1 単位ごと（text.length と同じ数。絵文字は 2 つ）
   const closeTag = (name) => {
     for (let i = stack.length - 1; i >= 0; i--) if (stack[i].tag === name) { stack.length = i; return; }
   };
