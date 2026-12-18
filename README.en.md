@@ -117,7 +117,8 @@ The playback page, the embedded player (`<flapp-player>`), and the inspector pag
 Not possible: hover (moving the mouse over something without pressing), input with two or more fingers (only the first finger is used), and the right-click menu. SWFs that are controlled with keys
 need an external keyboard.
 
-This was checked in a desktop browser set to a smartphone screen size and touch input. It has not yet been checked on real devices (iPhone or Android).
+This was checked in a desktop browser set to a smartphone screen size and touch input. On iPhone, drawing, dragging, text input, choosing a sample, and the inspector page were also checked in the iOS Simulator (Safari on iOS 26.3).
+It has not yet been checked on Android or on real devices (iPhone or Android).
 
 ## Building a player with fewer features
 
@@ -192,6 +193,7 @@ What each command does is decided by the page (Flapp does not run any command by
 ## Viewing the contents of a SWF (SWF inspector)
 
 `web/inspect.html` shows a SWF's header, summary, and list of tags as a table. Selecting a row shows the contents of that tag (its decoded fields and a hex dump of the first 256 bytes).
+Rows of shapes, sprites, images, text, video, and sounds show a preview (the first frame for video, a waveform for sounds), which is also shown larger with the contents. Video and sounds can be played there.
 It only reads the file; it does not run the SWF.
 
 ```bash
@@ -199,7 +201,7 @@ npm run serve
 ```
 
 Open `http://127.0.0.1:8123/web/inspect.html` and pass a SWF by choosing a file or by dragging it. A SWF on the same site can be opened by URL, as in
-`?src=../test/fixtures/button.swf`.
+`?src=../test/fixtures/button.swf`. A sample can also be chosen from the same "サンプル" (sample) menu as on the playback page.
 
 ## Using it from code
 
