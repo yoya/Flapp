@@ -183,12 +183,14 @@ export async function inspectSWF(bytes) {
 // 定義（シェイプ・文字・スプライト）を 1 つ置いただけの SWF を作り、web/preview.js が既存の描画で描く。
 // 必要な定義（塗りの画像、フォント、置かれているキャラクタ、JPEG テーブル）も、元の順のまま入れる。
 
-/** プレビューできる定義の種類（タグ番号 → 'shape' | 'text' | 'sprite' | 'image'）。 */
+/** プレビューできる定義の種類（タグ番号 → 'shape' | 'text' | 'sprite' | 'image' | 'video' | 'sound'）。 */
 export function previewKind(code) {
   if ([2, 22, 32, 83].includes(code)) return 'shape';
   if ([11, 33, 37].includes(code)) return 'text';
   if (code === 39) return 'sprite';
   if ([6, 20, 21, 35, 36, 90].includes(code)) return 'image';
+  if (code === 60) return 'video';
+  if (code === 14) return 'sound';
   return null;
 }
 
@@ -247,7 +249,7 @@ export function miniSWF(swf, id) {
   for (const t of top) if (t.body.length >= 2 && DEFINITION_ID.has(t.code)) byId.set(t.body[0] | (t.body[1] << 8), t);
   const root = byId.get(id);
   const kind = root ? previewKind(root.code) : null;
-  if (kind !== 'shape' && kind !== 'text' && kind !== 'sprite') return null; // 画像は、直接復号して描く（web/preview.js）
+  if (kind !== 'shape' && kind !== 'text' && kind !== 'sprite') return null; // 画像・ビデオ・音は、直接復号する（web/preview.js）
   // 依存を集める。シェイプは塗りの画像、文字はフォント、スプライトは置かれたもの、ボタンは状態ごとに置かれたもの。
   const need = new Set([id]);
   const queue = [root];

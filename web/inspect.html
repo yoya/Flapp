@@ -156,7 +156,7 @@ function renderFilters() {
   $('filters').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; current = b.dataset.s; renderFilters(); renderRows(); };
 }
 
-// 見本を出せるか（シェイプ・文字・スプライト・画像の定義）
+// 見本を出せるか（シェイプ・文字・スプライト・画像・ビデオ・音の定義）
 const previewable = (t) => t.id !== null && previewKind(t.code) !== null;
 let thumbs = null;
 
@@ -189,14 +189,14 @@ async function showDetail(t) {
   if (!previewable(t)) return;
   let big = null;
   try {
-    big = await drawPreview(report, t, 480);
+    big = await drawPreview(report, t, 480, true); // ビデオと音には、再生の操作が付く
   } catch (e) {
     big = null;
-    if (token === detailToken && $('big')) $('big').textContent = `描けません: ${e.message}`;
+    if (token === detailToken && $('big')) $('big').textContent = `見本を出せません: ${e.message}`;
     return;
   }
   if (token !== detailToken || !$('big')) return; // 別の行を選んだ後は、描いた結果を捨てる
-  $('big').replaceChildren(big ?? '描けません');
+  $('big').replaceChildren(big ?? '見本を出せません');
 }
 
 function show(r) {

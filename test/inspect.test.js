@@ -113,3 +113,13 @@ test('見本: 文字は、使うフォントと一緒に、文字の範囲を大
   assert.deepEqual(mini2.tags.map((t) => t.code), [48, 37, 26, 1, 0]);
   assert.deepEqual(mini2.frameSize, parseDefineEditText(edit.raw, false).bounds);
 });
+
+test('見本: ビデオと音は、見本の種類になるが、最小の SWF は作らない（直接復号する）', async () => {
+  const { miniSWF, previewKind } = await import('../web/inspect.js');
+  assert.deepEqual([60, 14, 11, 33, 37].map(previewKind), ['video', 'sound', 'text', 'text', 'text']);
+  assert.equal(previewKind(61), null); // VideoFrame は、DefineVideoStream の見本で描く
+  const video = await inspectSWF(fixture('video-h263'));
+  assert.equal(miniSWF(video.swf, 1), null);
+  const sound = await inspectSWF(fixture('sound-event'));
+  assert.equal(miniSWF(sound.swf, 1), null);
+});
