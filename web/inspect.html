@@ -156,7 +156,7 @@ function renderFilters() {
   $('filters').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; current = b.dataset.s; renderFilters(); renderRows(); };
 }
 
-// 見本を出せるか（シェイプ・スプライト・画像の定義）
+// 見本を出せるか（シェイプ・文字・スプライト・画像の定義）
 const previewable = (t) => t.id !== null && previewKind(t.code) !== null;
 let thumbs = null;
 

@@ -98,3 +98,18 @@ test('見本: シェイプは、形の範囲を大きさにした SWF になり�
   const img = await inspectSWF(fixture('bitmap-lossless'));
   assert.equal(miniSWF(img.swf, 1), null);
 });
+
+test('見本: 文字は、使うフォントと一緒に、文字の範囲を大きさにした SWF になる', async () => {
+  const { miniSWF } = await import('../web/inspect.js');
+  const { parseSWF } = await import('../src/swf/parse.js');
+  const { parseDefineEditText, parseDefineText } = await import('../src/swf/text.js');
+  const r = await inspectSWF(fixture('text'));
+  const text = r.tags.find((t) => t.code === 11 && t.id === 10);
+  const mini = await parseSWF(miniSWF(r.swf, 10));
+  assert.deepEqual(mini.tags.map((t) => t.code), [48, 11, 26, 1, 0]); // DefineFont2 が先に入る
+  assert.deepEqual(mini.frameSize, parseDefineText(text.raw).bounds);
+  const edit = r.tags.find((t) => t.code === 37 && t.id === 13);
+  const mini2 = await parseSWF(miniSWF(r.swf, 13));
+  assert.deepEqual(mini2.tags.map((t) => t.code), [48, 37, 26, 1, 0]);
+  assert.deepEqual(mini2.frameSize, parseDefineEditText(edit.raw, false).bounds);
+});

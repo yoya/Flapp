@@ -180,15 +180,34 @@ export async function inspectSWF(bytes) {
 }
 
 // --- プレビュー用の最小の SWF ---
-// 定義（シェイプ・スプライト）を 1 つ置いただけの SWF を作り、web/preview.js が既存の描画で描く。
-// 必要な定義（塗りの画像、置かれているキャラクタ、JPEG テーブル）も、元の順のまま入れる。
+// 定義（シェイプ・文字・スプライト）を 1 つ置いただけの SWF を作り、web/preview.js が既存の描画で描く。
+// 必要な定義（塗りの画像、フォント、置かれているキャラクタ、JPEG テーブル）も、元の順のまま入れる。
 
-/** プレビューできる定義の種類（タグ番号 → 'shape' | 'sprite' | 'image'）。 */
+/** プレビューできる定義の種類（タグ番号 → 'shape' | 'text' | 'sprite' | 'image'）。 */
 export function previewKind(code) {
   if ([2, 22, 32, 83].includes(code)) return 'shape';
+  if ([11, 33, 37].includes(code)) return 'text';
   if (code === 39) return 'sprite';
   if ([6, 20, 21, 35, 36, 90].includes(code)) return 'image';
   return null;
+}
+
+// 文字の定義が使うフォントの番号（DefineText はレコードごと、DefineEditText は 1 つ）。
+function textFontIds(tag) {
+  try {
+    if (tag.code === 37) {
+      const id = parseDefineEditText(tag, false).fontId;
+      return id === undefined ? [] : [id];
+    }
+    return parseDefineText(tag).records.map((rec) => rec.fontId).filter((id) => id !== undefined);
+  } catch {
+    return []; // 読めない文字は、フォントの依存を持たないものとして扱う（描けなければ、見本は空になる）
+  }
+}
+
+// 文字の定義の範囲（twips）。
+function textBounds(tag) {
+  return tag.code === 37 ? parseDefineEditText(tag, false).bounds : parseDefineText(tag).bounds;
 }
 
 // 置かれたキャラクタの番号（PlaceObject・PlaceObject2・PlaceObject3）。
@@ -218,23 +237,25 @@ function shapeImageIds(tag) {
 }
 
 /**
- * 定義 id（シェイプかスプライト）を 1 つだけ置いた、最小の SWF（無圧縮）。無い、またはそれ以外の種類なら null。
- * 置かれているキャラクタ（ボタン・スプライト・シェイプ・テキスト）と、塗りの画像、必要なら JPEG テーブルも、元の順のまま入れる。
- * 大きさは、シェイプなら形の範囲、スプライトなら元の SWF のステージ。
+ * 定義 id（シェイプ・文字・スプライト）を 1 つだけ置いた、最小の SWF（無圧縮）。無い、またはそれ以外の種類なら null。
+ * 置かれているキャラクタ（ボタン・スプライト・シェイプ・テキスト）と、塗りの画像、フォント（と FontInfo）、必要なら JPEG テーブルも、
+ * 元の順のまま入れる。大きさは、シェイプと文字なら定義の範囲、スプライトなら元の SWF のステージ。
  */
 export function miniSWF(swf, id) {
   const top = swf.tags.filter((t) => t.code !== 0);
   const byId = new Map();
   for (const t of top) if (t.body.length >= 2 && DEFINITION_ID.has(t.code)) byId.set(t.body[0] | (t.body[1] << 8), t);
   const root = byId.get(id);
-  if (!root || previewKind(root.code) === null || previewKind(root.code) === 'image') return null; // 画像は、直接復号して描く（web/preview.js）
-  // 依存を集める。シェイプは塗りの画像、スプライトは置かれたもの、ボタンは状態ごとに置かれたもの。
+  const kind = root ? previewKind(root.code) : null;
+  if (kind !== 'shape' && kind !== 'text' && kind !== 'sprite') return null; // 画像は、直接復号して描く（web/preview.js）
+  // 依存を集める。シェイプは塗りの画像、文字はフォント、スプライトは置かれたもの、ボタンは状態ごとに置かれたもの。
   const need = new Set([id]);
   const queue = [root];
   while (queue.length) {
     const t = queue.pop();
     let deps = [];
     if (previewKind(t.code) === 'shape') deps = shapeImageIds(t);
+    if (previewKind(t.code) === 'text') deps = textFontIds(t);
     if (t.code === 39 && t.tags) deps = placedIds(t.tags);
     if (t.code === 7 || t.code === 34) deps = buttonIds(t);
     for (const d of deps) {
@@ -244,11 +265,12 @@ export function miniSWF(swf, id) {
     }
   }
   const usesImage = [...need].some((d) => previewKind(byId.get(d).code) === 'image');
+  // byId は番号ごとに最後のタグなので、フォントの番号は FontInfo を指すことがある。並べるときは、番号の合う定義のタグを全部入れる。
   const picked = top.filter((t) => t.code === 8 ? usesImage : (t.body.length >= 2 && need.has(t.body[0] | (t.body[1] << 8)) && DEFINITION_ID.has(t.code)));
-  // 形の範囲（シェイプ）か、元のステージ（スプライト）を、ステージの大きさにする
+  // 形の範囲（シェイプ）、文字の範囲（文字）か、元のステージ（スプライト）を、ステージの大きさにする
   let frame = swf.frameSize;
-  if (previewKind(root.code) === 'shape') {
-    const b = parseDefineShape(root).bounds;
+  if (kind === 'shape' || kind === 'text') {
+    const b = kind === 'shape' ? parseDefineShape(root).bounds : textBounds(root);
     frame = { xmin: b.xmin, xmax: b.xmax, ymin: b.ymin, ymax: b.ymax };
   }
   // タグの並び: 元の SWF のタグを、そのまま（ヘッダを付け直して）並べる
