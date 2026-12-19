@@ -150,7 +150,7 @@ The usage is the same; only the file you load changes.
 | `as3-only` | ActionScript 1 / 2 | 417 KB | 147 KB |
 | `animation-only` | ActionScript 1 / 2 / 3, video | 155 KB | 57 KB |
 
-(Sizes are as of 1.4.0. The unbundled `web/flapp.js` is 74 files, 1,156 KB, or 394 KB with gzip.)
+(Sizes are as of 1.4.1. The unbundled `web/flapp.js` is 74 files, 1,156 KB, or 394 KB with gzip.)
 
 Profiles with video do not include the VP6 decoder in the bundle; it is placed separately as `dist/flapp-vp6.js` (66 KB, 19 KB with gzip). See "The VP6 decoder" below.
 
