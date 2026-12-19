@@ -1,10 +1,11 @@
 // 再生ページ（web/index.html）のサンプルのうち、テスト用 SWF のコピーではないものを作って web/samples/ に書き出す。
 //   node tools/mksamples.js
 // 部品は tools/mkfixtures.js のものを使う。生成物はコミットしてあり、test/samples.test.js が、ここの出力と一致することを確かめる。
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { parseFLV } from '../src/video/flv.js';
 import {
-  DefineEditText, DefineSound, End, PlaceObject2, SetBackgroundColor, ShowFrame, StartSound, adpcmBytes, square, swf,
+  DefineEditText, DefineSound, DefineVideoStream, End, PlaceObject2, SetBackgroundColor, ShowFrame, StartSound, VideoFrame, adpcmBytes, square, swf,
 } from './mkfixtures.js';
 
 // 音階: 8 つの四角が、ドレミファソラシドの音に合わせて順に光る。3 秒ほどで繰り返す（ブラウザは最初の操作まで音を出さないので、
@@ -89,7 +90,27 @@ function emoji() {
   });
 }
 
-export const samples = { 'sound-scale': scale(), 'text-japanese': japanese(), 'text-emoji': emoji() };
+// ビデオ: 流れる床の上で、回るボールが弾む（240×180 px、16 fps、48 フレーム。2 倍に拡大）。3 秒で、継ぎ目なく繰り返す。
+// 素材（Sorenson H.263）は、絵の式 tools/assets/video-ball.filter から ffmpeg で作る:
+//   ffmpeg -f lavfi -i "$(tr -d '\n' < video-ball.filter)" -frames:v 48 -c:v flv -g 48 -q:v 9 -an -fflags +bitexact -flags +bitexact video-ball.flv
+function video() {
+  const packets = parseFLV(readFileSync(new URL('assets/video-ball.flv', import.meta.url))).video.map((t) => [...t.data]);
+  return swf({
+    version: 8, width: 480, height: 360, fps: 16, frames: packets.length,
+    tags: [
+      SetBackgroundColor(0, 0, 0),
+      DefineVideoStream(1, packets.length, 240, 180, 2, true),
+      ...packets.flatMap((data, n) => [
+        VideoFrame(1, n, data),
+        n === 0 ? PlaceObject2({ depth: 1, id: 1, ratio: 0, matrix: { a: 2, d: 2 } }) : PlaceObject2({ depth: 1, move: true, ratio: n }),
+        ShowFrame(),
+      ]),
+      End(),
+    ],
+  });
+}
+
+export const samples = { 'video-ball': video(), 'sound-scale': scale(), 'text-japanese': japanese(), 'text-emoji': emoji() };
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   for (const [name, bytes] of Object.entries(samples)) {

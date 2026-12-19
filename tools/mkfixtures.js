@@ -1613,7 +1613,7 @@ export const callOtherClip = swf({
 // --- ビデオ（仕様 14 章） ---
 export const DefineVideoStream = (id, numFrames, width, height, codec, smoothing = false) =>
   tag(60, [...u16(id), ...u16(numFrames), ...u16(width), ...u16(height), smoothing ? 1 : 0, codec]);
-const VideoFrame = (id, n, data) => tag(61, [...u16(id), ...u16(n), ...data], true);
+export const VideoFrame = (id, n, data) => tag(61, [...u16(id), ...u16(n), ...data], true);
 // 埋め込みのビデオを 1 フレームにつき 1 枚ずつ進めて、最後のフレームで止まるタイムライン。表示するフレームは ratio で指定する。
 // extra(n) は、フレーム n に足すタグ。
 const videoTimeline = (id, packets, place, extra = () => []) => packets.flatMap((data, n) => [

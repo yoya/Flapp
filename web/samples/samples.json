@@ -9,6 +9,6 @@
   {"file": "as3x-textinput.swf", "title": "文字入力", "note": "文字を入力する欄（ActionScript 3）。タップかクリックして入力します"},
   {"file": "text-japanese.swf", "title": "日本語の表示", "note": "ひらがな・カタカナ・漢字・記号と英語が混ざった文（機器のフォントで表示）"},
   {"file": "text-emoji.swf", "title": "絵文字の表示", "note": "顔・食べ物・国旗・組み合わせの絵文字（機器のフォントで表示するので、見た目は機器ごとに違います）"},
-  {"file": "video-h263.swf", "title": "ビデオ", "note": "H.263 のビデオを埋め込んだ SWF"},
+  {"file": "video-ball.swf", "title": "ビデオ", "note": "床の上でボールが弾むビデオ（H.263）。3 秒で繰り返します"},
   {"file": "sound-scale.swf", "title": "音（ドレミ）", "note": "ドレミファソラシドの音に合わせて四角が光ります。音は、最初にタップかクリックした後から鳴ります"}
 ]

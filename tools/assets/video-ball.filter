@@ -1,0 +1,8 @@
+color=size=240x180:rate=16,format=gbrp,
+geq=
+r='st(0,120+80*sin(PI*N/24));st(1,124-86*abs(sin(PI*N/16)));st(2,hypot(X-ld(0),Y-ld(1)));st(3,mod(floor((atan2(Y-ld(1),X-ld(0))-80*sin(PI*N/24)/24+20*PI)*3/PI),3));
+if(lt(ld(2),24),if(eq(ld(3),0),235,if(eq(ld(3),1),250,40)),if(lt(hypot((X-ld(0))/26,(Y-150)/6),1),50,if(lt(Y,100),110+Y,if(mod(floor((X-120)/(Y-80)*1.5+50)+floor(160/(Y-80)+N/12),2),225,90))))':
+g='st(0,120+80*sin(PI*N/24));st(1,124-86*abs(sin(PI*N/16)));st(2,hypot(X-ld(0),Y-ld(1)));st(3,mod(floor((atan2(Y-ld(1),X-ld(0))-80*sin(PI*N/24)/24+20*PI)*3/PI),3));
+if(lt(ld(2),24),if(eq(ld(3),0),60,if(eq(ld(3),1),245,90)),if(lt(hypot((X-ld(0))/26,(Y-150)/6),1),70,if(lt(Y,100),170+Y*0.6,if(mod(floor((X-120)/(Y-80)*1.5+50)+floor(160/(Y-80)+N/12),2),235,160))))':
+b='st(0,120+80*sin(PI*N/24));st(1,124-86*abs(sin(PI*N/16)));st(2,hypot(X-ld(0),Y-ld(1)));st(3,mod(floor((atan2(Y-ld(1),X-ld(0))-80*sin(PI*N/24)/24+20*PI)*3/PI),3));
+if(lt(ld(2),24),if(eq(ld(3),0),50,if(eq(ld(3),1),240,220)),if(lt(hypot((X-ld(0))/26,(Y-150)/6),1),60,if(lt(Y,100),245,if(mod(floor((X-120)/(Y-80)*1.5+50)+floor(160/(Y-80)+N/12),2),215,100))))'
