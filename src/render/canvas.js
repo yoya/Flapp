@@ -832,14 +832,23 @@ export class CanvasRenderer {
     target.fillStyle = layer ? '#000' : css(color ?? { r: 0, g: 0, b: 0, a: 255 }, cx);
     if (path) target.fill(path, 'nonzero');
     else {
+      // 縦横の線の点だけを、画素に寄せる（render/outline.js と同じ）。
+      const at = op.path.map((c) => (c[0] === 'Z' ? null : [m.a * c.at(-2) + m.c * c.at(-1) + m.tx, m.b * c.at(-2) + m.d * c.at(-1) + m.ty]));
+      const snapped = at.map((p) => p && [...p]);
+      let start = 0;
+      op.path.forEach((c, i) => {
+        if (c[0] === 'M') start = i;
+        if (c[0] !== 'L' && c[0] !== 'Z') return;
+        const to = c[0] === 'Z' ? start : i;
+        for (const k of [0, 1]) if (at[i - 1] && Math.abs(at[i - 1][k] - at[to][k]) < 0.01) snapped[i - 1][k] = snapped[to][k] = line.snap(at[to][k]);
+      });
       const plain = new Path2D();
-      const x = (c, i) => line.snap(m.a * c[i] + m.c * c[i + 1] + m.tx), y = (c, i) => line.snap(m.b * c[i] + m.d * c[i + 1] + m.ty);
-      for (const c of op.path) {
-        if (c[0] === 'M') plain.moveTo(x(c, 1), y(c, 1));
-        else if (c[0] === 'L') plain.lineTo(x(c, 1), y(c, 1));
-        else if (c[0] === 'Q') plain.quadraticCurveTo(x(c, 1), y(c, 1), x(c, 3), y(c, 3));
+      op.path.forEach((c, i) => {
+        if (c[0] === 'M') plain.moveTo(...snapped[i]);
+        else if (c[0] === 'L') plain.lineTo(...snapped[i]);
+        else if (c[0] === 'Q') plain.quadraticCurveTo(m.a * c[1] + m.c * c[2] + m.tx, m.b * c[1] + m.d * c[2] + m.ty, ...snapped[i]);
         else plain.closePath();
-      }
+      });
       Object.assign(target, { strokeStyle: target.fillStyle, lineWidth: line.width, lineCap: style.startCap, lineJoin: style.join, miterLimit: style.miterLimit ?? 3 });
       target.stroke(plain);
     }
