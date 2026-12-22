@@ -16,6 +16,7 @@ import { imageFile, parseBitmap } from '../swf/bitmap.js';
 import { BUTTON_COND, parseDefineButton, parsePlaceObject, parseRemoveObject, parseSetBackgroundColor } from '../swf/display.js';
 import { parseDefineMorphShape } from '../swf/morph.js';
 import { parseSWF } from '../swf/parse.js';
+import { readFrames } from '../swf/stream.js';
 import { toBool, toStr } from '../avm1/convert.js';
 import { LegacyText } from '../swf/legacy.js';
 import { layoutRunsOf, mergeFormat, mergeRange, parseHtml, sameFormat, toHtml } from './richtext.js';
@@ -195,19 +196,125 @@ export class Movie {
    */
   static async load(bytes, options = {}) {
     const movie = new Movie(await parseSWF(bytes, options), options);
-    await movie.#decodeBitmaps(movie.library);
-    // 埋め込みの VP6 があれば、最初のフレームを描く前に復号器を用意しておく（FLV や、後から読み込む SWF では、要るときに読む）。
-    if ([...movie.dictionary.values()].some((d) => d.type === 'video' && (d.codec === 'vp6' || d.codec === 'vp6a') && d.numFrames > 0)) await movie.vp6.ready();
-    if (movie.library.imports?.length) {
-      await movie.#importAssets(movie.library);
-      movie.#createRoot();
-    }
-    if (movie.avm2) {
-      movie.#framePhase(); // AS3: 1 フレーム目の frameConstructed、フレームスクリプト、exitFrame
-      movie.#guard(() => movie.avm2.display.loaded()); // 読み込みが済んだことを loaderInfo に伝える
-    }
-    movie.runActions(); // 1 フレーム目のアクション
+    await movie.#start();
     return movie;
+  }
+
+  /**
+   * SWF を受け取りながら再生する。最初のフレームと、続けてすぐ届いた分で始めて、残りは、届いた分を advance() の始めに足していく。
+   * まだ届いていないフレームの手前では、再生ヘッドだけが待つ（enterFrame などは届き続ける）。loading は、全部届いて足し終わるまで真。
+   * 途中で切れると、届いた最後のフレームで止まる（先頭へは戻らない。実機と同じ）。ムービーを捨てるときは、source の方を止めること
+   * （fetch なら AbortController）。
+   * @param {ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>} source  SWF のバイト列（圧縮されたままでよい。readSWF を参照）
+   * @param {object} [options]  load と同じ
+   */
+  static async stream(source, options = {}) {
+    const frames = readFrames(source, options);
+    try {
+      const { header, tags, warnings, end } = (await frames.next()).value;
+      const movie = new Movie({ ...header, fileSize: end?.received ?? header.fileLength, tags, warnings, partial: true, end }, options);
+      await movie.#start();
+      if (!end) movie.received = movie.#receive(frames);
+      return movie;
+    } catch (e) {
+      frames.return();
+      throw e;
+    }
+  }
+
+  // 最初のフレームを始める。画像の展開のように、待つ必要のある準備を済ませてから、スクリプトを動かす。
+  async #start() {
+    await this.#decodeBitmaps(this.library);
+    // 埋め込みの VP6 があれば、最初のフレームを描く前に復号器を用意しておく（FLV や、後から読み込む SWF では、要るときに読む）。
+    if ([...this.dictionary.values()].some((d) => d.type === 'video' && (d.codec === 'vp6' || d.codec === 'vp6a') && d.numFrames > 0)) await this.vp6.ready();
+    if (this.library.imports?.length) {
+      await this.#importAssets(this.library);
+      this.#createRoot();
+    }
+    if (this.avm2) {
+      this.#framePhase(); // AS3: 1 フレーム目の frameConstructed、フレームスクリプト、exitFrame
+      this.#guard(() => this.avm2.display.loaded()); // 読み込みが済んだことを loaderInfo に伝える
+    }
+    this.runActions(); // 1 フレーム目のアクション
+  }
+
+  #rootState; // ルートのタイムラインの、組み立ての途中の状態（#openTimeline）
+  #arrived = []; // 受け取って準備も済んだが、まだ足していないフレーム（readFrames の結果と、準備した定義 prepared）
+  #images = new Map(); // 受け取りながら展開したビットマップの定義（キャラクタ ID → 定義）
+  #tables; // 受け取った JPEGTables
+
+  /** 受け取りと準備の終わり。まだ足していないフレームは、次の advance() で足す。失敗しても拒否にはならない（警告になる）。 */
+  received = Promise.resolve();
+
+  // 残りのフレームを受け取る。画像の展開などを済ませてから、足せる状態にして積む。
+  async #receive(frames) {
+    try {
+      for await (const batch of frames) {
+        batch.prepared = await this.#prepare(batch.tags);
+        this.#arrived.push(batch);
+      }
+    } catch (e) {
+      this.#arrived.push({ tags: [], warnings: [], end: { complete: false, error: e, received: 0 } });
+    }
+  }
+
+  // 足す前に待つ必要のあるものを用意する: タグ → 展開済みのビットマップの定義 / 読み込み済みの共有ライブラリ。
+  async #prepare(tags) {
+    const lib = this.library;
+    const prepared = new Map();
+    const linked = []; // クラスか書き出し名の付いた ID（スクリプトが画素を読むことがある）
+    this.#tables ??= lib.jpegTables ?? tags.find((t) => t.code === 8)?.body;
+    for (const tag of tags) {
+      try {
+        if (BITMAP_TAGS.has(tag.code) && tag.length >= 2) {
+          const def = bitmapOf(tag);
+          if (this.#images.has(def.id) || lib.dictionary.has(def.id)) continue; // 二重の定義（足すときに警告する）
+          this.#images.set(def.id, def);
+          prepared.set(tag, def);
+          await this.#decodeBitmap(def, tag, this.#tables);
+        } else if (tag.code === 57 || tag.code === 71) {
+          const imported = { imports: [parseImportAssets(tag, lib.legacy !== null)], dictionary: new Map(), exports: new Map() };
+          prepared.set(tag, imported);
+          await this.#importAssets(imported);
+        } else if (tag.code === 60) {
+          const { codec, numFrames } = parseDefineVideoStream(tag);
+          if ((codec === 'vp6' || codec === 'vp6a') && numFrames > 0) await this.vp6.ready();
+        } else if (tag.code === 56 || tag.code === 76) {
+          const r = new Reader(tag.body);
+          for (let n = r.u16(); n > 0; n--) { linked.push(r.u16()); r.string(); }
+        }
+      } catch (e) {
+        if (e.name !== 'SWFError') throw e; // 壊れたタグの警告は、足すときに出る
+      }
+    }
+    // 画像より後のフレームで名前が付くこともあるので、前に受け取ったものからも探す。
+    for (const id of linked) {
+      const def = this.#images.get(id) ?? lib.dictionary.get(id);
+      if (def?.type === 'bitmap') await this.#pixelsOf(def);
+    }
+    return prepared;
+  }
+
+  // 受け取ったフレームを足す。スクリプトの途中で定義やフレームが増えないように、advance() の始めだけで行う（DoABC はここで動く）。
+  #commitArrived() {
+    if (!this.#arrived.length) return;
+    for (const { tags, warnings, prepared, end } of this.#arrived.splice(0)) {
+      for (const w of warnings) this.warn(w);
+      this.#rootState.prepared = prepared;
+      this.#readTimeline(this.#rootState, tags, null, this.library);
+      if (this.#linked && tags.some((t) => t.code === 76)) this.#linkSymbols();
+      if (end) this.#endLoading(end);
+    }
+    this.root.resumeGoto();
+    this.runActions();
+  }
+
+  #endLoading({ complete, error, received }) {
+    if (complete) this.fileSize = received;
+    this.#closeTimeline(this.#rootState);
+    if (complete) this.rootTimeline.partial = false; // 切れたときは、フレームが足りないままにする（最後のフレームで待ち続ける）
+    if (error) this.warn(`loading stopped: ${error.message}`);
+    this.loading = false;
   }
 
   #phaseLeft = 0; // 一番外の #framePhase が終わるまでに、あと何本のフレームスクリプトを実行してよいか
@@ -298,7 +405,14 @@ export class Movie {
     });
     this.emptySprite = { type: 'sprite', id: -1, order: -1, timeline: Object.assign([[]], { labels: new Map() }) };
 
-    this.rootTimeline = this.#buildTimeline(swf.tags, null, this.library);
+    // ルートのタイムライン。受け取りながら再生するときは partial が真で、total はヘッダにあるフレーム数。
+    this.#rootState = this.#openTimeline();
+    this.rootTimeline = this.#rootState.frames;
+    this.loading = swf.partial === true;
+    if (this.loading) Object.assign(this.rootTimeline, { partial: true, total: swf.frameCount });
+    this.#readTimeline(this.#rootState, swf.tags, null, this.library);
+    if (!this.loading) this.#closeTimeline(this.#rootState);
+    else if (swf.end) this.#endLoading(swf.end);
     // 共有ライブラリを取り込むものは、取り込んでからルート（1 フレーム目）を作る（Movie.load）。
     if (!this.library.imports?.length) this.#createRoot();
   }
@@ -454,9 +568,13 @@ export class Movie {
   linkedCharacter(name) {
     if (!this.#linked) {
       this.#linked = new Map();
-      for (const [id, cls] of this.symbolClasses) if (id !== 0) this.#linked.set(cls.replace(/\.(?=[^.]*$)/, '::'), this.dictionary.get(id));
+      this.#linkSymbols();
     }
     return this.#linked.get(name);
+  }
+
+  #linkSymbols() {
+    for (const [id, cls] of this.symbolClasses) if (id !== 0) this.#linked.set(cls.replace(/\.(?=[^.]*$)/, '::'), this.dictionary.get(id));
   }
 
   /**
@@ -488,6 +606,7 @@ export class Movie {
    * このフレームで新しく作られるクリップは、1 フレーム目を表示したままにする。
    */
   advance() {
+    this.#commitArrived();
     const due = this.avm?.pending.splice(0) ?? []; // 前のフレームまでに予約された処理（読み込み失敗の通知など）
     this.#guard(() => this.avm?.runTimers());
     const as3 = this.avm2?.display;
@@ -1216,6 +1335,7 @@ export class Movie {
       clip.deferredGoto = { frame, play };
       return;
     }
+    if (play) clip.isPlaying = true; // 待っている間は、まだ真にならない（実機で確認）
     const before = clip.currentFrame;
     clip.gotoFrame(frame, play);
     if (frame > clip.frames.length && clip.currentFrame !== before) clip.scriptPending = false;
@@ -1263,35 +1383,48 @@ export class Movie {
   // タグ列を、定義（辞書へ）とフレームごとの操作（配置・削除・アクション）に分ける。
   // 定義は先にすべて辞書へ入れる（本来は読み込みの進行に合わせて増えるが、再生結果は変わらない）。
   #buildTimeline(tags, sprite, lib) {
-    const frames = [];
-    frames.labels = new Map(); // フレームラベル → フレーム番号
-    let ops = [];
-    let streamHead = null; // このタイムラインのストリーム音の形式
-    const streamBlocks = [];
+    const state = this.#openTimeline();
+    this.#readTimeline(state, tags, sprite, lib);
+    return this.#closeTimeline(state);
+  }
+
+  #openTimeline() {
+    return {
+      frames: Object.assign([], { labels: new Map() }), // labels: フレームラベル → フレーム番号
+      ops: [], // 次の ShowFrame までの操作
+      streamHead: null, // このタイムラインのストリーム音の形式
+      streamBlocks: [],
+      prepared: null, // 受け取りながら再生するとき、先に用意した定義（#prepare）
+    };
+  }
+
+  // タグ列の続きを読む。受け取りながら再生するときは、ルートについて何度も呼ばれる。
+  #readTimeline(state, tags, sprite, lib) {
+    const { frames, streamBlocks, prepared } = state;
     for (const tag of tags) {
       try {
         if (tag.code === 1) {
-          frames.push(ops);
-          ops = [];
+          frames.push(state.ops);
+          state.ops = [];
         } else if (tag.code === 4 || tag.code === 26 || tag.code === 70) {
-          ops.push({ op: 'place', ...parsePlaceObject(tag, lib.version) });
+          state.ops.push({ op: 'place', ...parsePlaceObject(tag, lib.version) });
         } else if (tag.code === 5 || tag.code === 28) {
-          ops.push({ op: 'remove', ...parseRemoveObject(tag) });
+          state.ops.push({ op: 'remove', ...parseRemoveObject(tag) });
         } else if (tag.code === 12) {
-          ops.push({ op: 'action', code: tag.body });
+          state.ops.push({ op: 'action', code: tag.body });
         } else if (tag.code === 15 || tag.code === 89) {
-          ops.push({ op: 'sound', ...parseStartSound(tag) });
+          state.ops.push({ op: 'sound', ...parseStartSound(tag) });
         } else if (tag.code === 18 || tag.code === 45) {
-          streamHead ??= parseSoundStreamHead(tag);
+          state.streamHead ??= parseSoundStreamHead(tag);
         } else if (tag.code === 19) {
-          if (streamHead) streamBlocks.push({ frame: frames.length + 1, ...parseSoundStreamBlock(tag, streamHead) });
+          if (state.streamHead) streamBlocks.push({ frame: frames.length + 1, ...parseSoundStreamBlock(tag, state.streamHead) });
         } else if (tag.code === 43) {
           const name = new Reader(tag.body, lib.legacy !== null).string();
           if (!frames.labels.has(name)) frames.labels.set(name, frames.length + 1);
         } else if (sprite) {
           // 定義タグはスプライトの中には置けない（仕様 13 章）。
         } else if (tag.code === 59 && tag.length >= 2) {
-          ops.push({ op: 'init', spriteId: tag.body[0] | (tag.body[1] << 8), code: tag.body.subarray(2) });
+          state.ops.push({ op: 'init', spriteId: tag.body[0] | (tag.body[1] << 8), code: tag.body.subarray(2) });
         } else if (tag.code === 86) {
           // DefineSceneAndFrameLabelData: シーン（開始フレームは 0 始まり）とフレームラベル。AS3 のシーンの API が使う。
           const r = new Reader(tag.body, lib.legacy !== null);
@@ -1309,12 +1442,13 @@ export class Movie {
           }
         } else if (tag.code === 57 || tag.code === 71) {
           // ImportAssets / ImportAssets2: 別の SWF（url）が書き出した記号を、この SWF の ID として使う。読み込みは importAssets。
-          const r = new Reader(tag.body, lib.legacy !== null);
-          const url = r.string();
-          if (tag.code === 71) { r.u8(); r.u8(); } // 予約（1 と 0）
-          const items = [];
-          for (let n = r.u16(); n > 0; n--) items.push({ id: r.u16(), name: r.string() });
-          (lib.imports ??= []).push({ url, items });
+          const imported = prepared?.get(tag);
+          if (imported) {
+            for (const [id, def] of imported.dictionary) lib.dictionary.set(id, def);
+            for (const [name, id] of imported.exports) lib.exports.set(name, id);
+          } else {
+            (lib.imports ??= []).push(parseImportAssets(tag, lib.legacy !== null));
+          }
         } else if ((tag.code === 82 || tag.code === 72) && this.avm2 && lib.isAS3) {
           // DoABC: フラグ（u32）と名前の後に ABC が続く。古い形 (72) は ABC だけ。
           let at = 0;
@@ -1394,9 +1528,10 @@ export class Movie {
         } else if (tag.code === 8) {
           lib.jpegTables ??= tag.body;
         } else if (BITMAP_TAGS.has(tag.code) && tag.length >= 2) {
-          // 展開は非同期なので、ID だけ先に登録しておく。
-          const def = { type: 'bitmap', id: tag.body[0] | (tag.body[1] << 8), width: 0, height: 0 };
-          if (this.#define(def, lib)) lib.pending.push({ def, tag });
+          // 展開は非同期なので、ID だけ先に登録しておく（受け取りながら再生するときは、もう展開してある）。
+          const ready = prepared?.get(tag);
+          const def = ready ?? bitmapOf(tag);
+          if (this.#define(def, lib) && !ready) lib.pending.push({ def, tag });
         } else if (tag.code === 39 && tag.tags) {
           const def = { type: 'sprite', id: tag.spriteId };
           if (this.#define(def, lib)) def.timeline = this.#buildTimeline(tag.tags, def, lib);
@@ -1406,6 +1541,9 @@ export class Movie {
         this.warn(`tag ${tag.name ?? tag.code} at offset ${tag.offset}: ${e.message}`);
       }
     }
+  }
+
+  #closeTimeline({ frames, streamHead, streamBlocks }) {
     if (streamHead && streamBlocks.length) frames.stream = buildStream(streamHead, streamBlocks);
     return frames;
   }
@@ -1465,17 +1603,21 @@ export class Movie {
 
   async #decodeBitmaps(lib) {
     for (const { def, tag } of lib.pending) {
-      try {
-        Object.assign(def, await parseBitmap(tag, lib.jpegTables, this.#bitmapPixelBudget));
-        this.#bitmapPixelBudget -= def.width * def.height;
-        // AS3 のクラスに結び付いたものと、書き出し名の付いたもの（AS2 の BitmapData.loadBitmap）は、BitmapData として画素を読まれる。
-        if (lib.symbolClasses?.has(def.id) || [...lib.exports.values()].includes(def.id)) await this.#pixelsOf(def);
-      } catch (e) {
-        if (e.name !== 'SWFError') throw e;
-        this.warn(`tag ${tag.name} at offset ${tag.offset}: ${e.message}`);
-      }
+      await this.#decodeBitmap(def, tag, lib.jpegTables);
+      // AS3 のクラスに結び付いたものと、書き出し名の付いたもの（AS2 の BitmapData.loadBitmap）は、BitmapData として画素を読まれる。
+      if (lib.symbolClasses?.has(def.id) || [...lib.exports.values()].includes(def.id)) await this.#pixelsOf(def);
     }
     lib.pending = [];
+  }
+
+  async #decodeBitmap(def, tag, jpegTables) {
+    try {
+      Object.assign(def, await parseBitmap(tag, jpegTables, this.#bitmapPixelBudget));
+      this.#bitmapPixelBudget -= def.width * def.height;
+    } catch (e) {
+      if (e.name !== 'SWFError') throw e;
+      this.warn(`tag ${tag.name} at offset ${tag.offset}: ${e.message}`);
+    }
   }
 
   #define(def, lib) {
@@ -1488,6 +1630,19 @@ export class Movie {
     lib.dictionary.set(def.id, def);
     return true;
   }
+}
+
+// ビットマップのタグの定義。中身は、展開してから入れる。
+const bitmapOf = (tag) => ({ type: 'bitmap', id: tag.body[0] | (tag.body[1] << 8), width: 0, height: 0 });
+
+// ImportAssets (57) / ImportAssets2 (71)。
+function parseImportAssets(tag, byteStrings) {
+  const r = new Reader(tag.body, byteStrings);
+  const url = r.string();
+  if (tag.code === 71) { r.u8(); r.u8(); } // 予約（1 と 0）
+  const items = [];
+  for (let n = r.u16(); n > 0; n--) items.push({ id: r.u16(), name: r.string() });
+  return { url, items };
 }
 
 // ライブラリのフォントを、ID で引く関数。
@@ -2251,6 +2406,7 @@ export class MovieClip extends DisplayObject {
     this.children = new Map(); // 深度 → DisplayObject
     this.currentFrame = 0; // 1 始まり。0 はまだ何も実行していない
     this.playing = true;
+    this.pendingGoto = 0; // まだ届いていないフレームへの移動（gotoAndStop）の行き先。無ければ 0
     this.clipActions = desc.clipActions ?? null;
     this.unloadPending = false; // 取り除かれたが、unload の処理がまだ済んでいない
     this.limbo = null; // unload 待ちの子（名前での参照だけは続く）
@@ -2274,8 +2430,15 @@ export class MovieClip extends DisplayObject {
     if (movie.avm2 && !as3) movie.unconstructed.add(this);
   }
 
+  /** フレーム数。受け取りながら再生している間は、ヘッダにある数（frames.length は、届いた数）。 */
   get totalFrames() {
-    return this.frames.length;
+    const { frames } = this;
+    return frames.partial ? Math.max(frames.total, frames.length) : frames.length;
+  }
+
+  play() {
+    this.playing = true;
+    this.pendingGoto = 0;
   }
 
   /** 下から上の順の子。深度の小さい順。AS3 のスクリプトが順序を入れ替えた後は、その順序 (zorder)。 */
@@ -2448,7 +2611,7 @@ export class MovieClip extends DisplayObject {
       if (n === undefined) return undefined;
     }
     if (Number.isNaN(n)) return undefined;
-    return clamp ? Math.max(1, Math.min(n, this.frames.length)) : n; // clamp が偽なら、丸めずに返す（gotoFrame が丸める）
+    return clamp ? Math.max(1, Math.min(n, this.totalFrames)) : n; // clamp が偽なら、丸めずに返す（gotoFrame が丸める）
   }
 
   actionsOfFrame(n) {
@@ -2457,7 +2620,16 @@ export class MovieClip extends DisplayObject {
 
   /** 指定フレームへ移動する。途中のフレームは配置・削除だけを行い、アクションは移動先のものだけを実行する。 */
   gotoFrame(n, play) {
+    this.pendingGoto = 0;
     if (this.frames.length === 0) return;
+    // まだ届いていないフレームへ: 届いている最後のフレームまで進む（途中のアクションは実行しない）。止まる移動なら、残りは届くたびに
+    // 進める（resumeGoto）。再生する移動なら、そこから普通に再生する。stop は残りの移動を取り消さず、play は取り消す（実機で確認）。
+    if (this.frames.partial && Math.trunc(n) > this.frames.length) {
+      this.playing = play;
+      for (let f = this.currentFrame + 1; f <= this.frames.length; f++) this.#runFrame(f, false);
+      if (!play) this.pendingGoto = Math.trunc(n);
+      return;
+    }
     const target = Math.max(1, Math.min(Math.trunc(n), this.frames.length));
     // AS1 / AS2 で、存在しないフレーム（フレーム数より後）へ移ると、最後のフレームへ移るが、そのフレームのスクリプトは実行しない
     // （実機で確認。実行すると、最後のフレームから前のフレームへ戻るスクリプトが、1 回の処理の中で際限なく続いてしまう）。
@@ -2469,6 +2641,14 @@ export class MovieClip extends DisplayObject {
     } else {
       this.#rewind(target);
     }
+  }
+
+  /** 届いていなかったフレームへの移動の続き。フレームが届くたびに、enterFrame より前に呼ぶ。 */
+  resumeGoto() {
+    const target = this.pendingGoto;
+    if (!target) return;
+    this.gotoFrame(target, false);
+    if (!this.pendingGoto && target > this.frames.length) this.scriptPending = false; // AS3: 存在しないフレームへの移動（Movie.gotoFrame と同じ）
   }
 
   // --- スクリプトが作る・消すクリップ ---
@@ -2527,6 +2707,7 @@ export class MovieClip extends DisplayObject {
     this.frames = Object.assign([], { labels: new Map() });
     this.currentFrame = 0;
     this.playing = false;
+    this.pendingGoto = 0;
   }
 
   /**
@@ -2592,9 +2773,9 @@ export class MovieClip extends DisplayObject {
       this.loadInit = null;
       return;
     }
-    if (this.playing && this.frames.length > 1) {
+    if (this.playing && this.totalFrames > 1) {
       if (this.currentFrame < this.frames.length) this.#runFrame(this.currentFrame + 1, true);
-      else this.#rewind(1);
+      else if (!this.frames.partial) this.#rewind(1); // 続きが届いていなければ、待つ
     }
   }
 

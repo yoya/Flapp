@@ -1,0 +1,10 @@
+script 1 cur=1/6 loaded=0
+after cur=1/6 loaded=0
+enterFrame cur=1/6 loaded=0
+enterFrame cur=2/6 loaded=1
+enterFrame cur=3/6 loaded=2
+enterFrame cur=4/6 loaded=3
+script 5 cur=5/6 loaded=4
+enterFrame cur=5/6 loaded=4
+enterFrame cur=5/6 loaded=5
+enterFrame cur=5/6 loaded=6

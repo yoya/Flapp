@@ -835,7 +835,7 @@ export function installFlash(vm, movie, types) {
   // シーン（DefineSceneAndFrameLabelData）。無ければ、全体が名前の無い 1 つのシーンで、ラベルは FrameLabel タグのもの。
   // ラベルのフレーム番号は、タイムライン全体での番号。
   const scenesOf = (d) => {
-    const total = d.frames.length;
+    const total = d.totalFrames;
     const list = d.frames.scenes ?? [{ name: '', offset: 0 }];
     const labels = d.frames.sceneLabels ?? [...d.frames.labels].map(([name, frame]) => ({ name, frame })).sort((a, b) => a.frame - b.frame);
     return list.map((scene, i) => {
@@ -870,7 +870,6 @@ export function installFlash(vm, movie, types) {
     const all = scenesOf(D(self));
     const at = Math.max(0, all.findLastIndex((scene) => scene.offset < D(self).currentFrame));
     const scene = all[at + step] ?? all[at];
-    D(self).isPlaying = true;
     movie.gotoFrame(D(self), scene.offset + 1, true);
   };
   c.FrameLabel = vm.defineClass({
@@ -887,7 +886,7 @@ export function installFlash(vm, movie, types) {
     name: 'flash.display::MovieClip', base: c.Sprite, dynamic: true,
     getters: {
       // currentFrame は、今のシーンの中での番号。
-      currentFrame: (self) => D(self).currentFrame - sceneAt(D(self)).offset, totalFrames: (self) => D(self).frames.length, framesLoaded: (self) => D(self).frames.length,
+      currentFrame: (self) => D(self).currentFrame - sceneAt(D(self)).offset, totalFrames: (self) => D(self).totalFrames, framesLoaded: (self) => D(self).frames.length,
       // currentLabel は、シーンをまたいで、今のフレームかそれより前の最後のラベル。currentFrameLabel は、今のフレームの FrameLabel タグのラベル
       // （DefineSceneAndFrameLabelData だけにあるラベルは見ない。実機で確認）。
       currentLabel: (self) => { let label = null; for (const l of scenesOf(D(self)).flatMap((s) => s.labels)) if (l.frame <= D(self).currentFrame) label = l.name; return label; },
@@ -897,16 +896,16 @@ export function installFlash(vm, movie, types) {
       scenes: (self) => new ASArray(vm, scenesOf(D(self)).map(sceneObject)),
       // isPlaying は、play / gotoAndPlay などを呼ぶと真になり、stop で偽になる。何も呼ばずに再生が進んでいる間は偽のままで、
       // gotoAndStop・nextFrame・prevFrame では変わらない。1 フレームのクリップでは、いつも偽（実機で確認）。
-      isPlaying: (self) => D(self).isPlaying === true && D(self).frames.length > 1,
+      isPlaying: (self) => D(self).isPlaying === true && D(self).totalFrames > 1,
     },
     methods: {
-      play: (self) => { D(self).playing = D(self).isPlaying = true; },
+      play: (self) => { D(self).play(); D(self).isPlaying = true; },
       stop: (self) => { D(self).playing = D(self).isPlaying = false; },
-      gotoAndPlay: (self, [frame, scene]) => { const n = frameOf(D(self), frame, scene); D(self).isPlaying = true; movie.gotoFrame(D(self), n, true); },
+      gotoAndPlay: (self, [frame, scene]) => { movie.gotoFrame(D(self), frameOf(D(self), frame, scene), true); },
       gotoAndStop: (self, [frame, scene]) => { movie.gotoFrame(D(self), frameOf(D(self), frame, scene), false); },
       nextScene: (self) => toScene(self, 1),
       prevScene: (self) => toScene(self, -1),
-      nextFrame: (self) => { movie.gotoFrame(D(self), Math.min(D(self).currentFrame + 1, D(self).frames.length), false); },
+      nextFrame: (self) => { movie.gotoFrame(D(self), Math.min(D(self).currentFrame + 1, D(self).totalFrames), false); },
       prevFrame: (self) => { movie.gotoFrame(D(self), D(self).currentFrame - 1, false); },
       // addFrameScript(フレーム番号（0 始まり）, 関数, ...)。そのフレームに入ったときに関数が呼ばれる。
       addFrameScript: (self, args) => {

@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { constants, createDeflate, deflateSync } from 'node:zlib';
+import { Movie } from '../src/player/movie.js';
 import { parseSWF } from '../src/swf/parse.js';
 import { SWFError } from '../src/swf/reader.js';
 import { readSWF } from '../src/swf/stream.js';
 import { End, ShowFrame, fixtures, swf, tag, u16, u32 } from '../tools/mkfixtures.js';
+import { realTrace } from './helpers.js';
 
 const dir = new URL('fixtures/', import.meta.url);
 const files = [
@@ -211,4 +213,94 @@ test('大きなタグが細切れで届いても、写す量が増えない', as
   const got = await readAll(cut(bytes, () => 4096)); // 8,192 個。届くたびに全部つなぐと、合わせて 100 GB を超える
   assert.deepEqual(got.tags.map((t) => t.length), [size, 0, 0]);
   assert.ok(performance.now() - started < 10000);
+});
+
+// --- 受信しながらの再生（Movie.stream） ---
+
+const TICKS = 4; // フレームが 1 つ届く間に進めるフレーム数（実機では 0.3 秒おきに送った。12 fps で 3.6 フレーム）
+const settle = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+
+// ルートの ShowFrame ごとに切る（最後は、End とその後ろ）。
+async function byFrame(bytes) {
+  const ends = (await parseSWF(bytes)).tags.filter((t) => t.code === 1).map((t) => t.offset + 2);
+  return [...ends, bytes.length].map((end, i) => bytes.slice(i ? ends[i - 1] : 0, end)).filter((b) => b.length);
+}
+
+// parts を、TICKS フレームおきに 1 つずつ届けながら再生する。failure があれば、最後にその理由で切る。
+async function play(parts, { failure, after = 20, ...options } = {}) {
+  let give;
+  const source = new ReadableStream({ start: (c) => { give = c; } });
+  let time = 0;
+  give.enqueue(parts[0]);
+  const movie = await Movie.stream(source, { now: () => time, random: () => 0.5, ...options });
+  const advance = (n) => { for (let i = 0; i < n; i++) { time += 1000 / movie.frameRate; movie.advance(); } };
+  for (const part of parts.slice(1)) {
+    advance(TICKS);
+    give.enqueue(part);
+    await settle();
+  }
+  if (failure) give.error(failure); else give.close();
+  await settle();
+  advance(after);
+  return movie;
+}
+
+// 期待値は、実機（デバッガ版）に、localhost のサーバから、ルートの ShowFrame ごとに 0.3 秒止まりながら（AS3 は 0.5 秒）SWF を送って取った trace。
+for (const [name, bytes] of files.filter(([f]) => /^as3?-stream.*\.swf$/.test(f))) {
+  test(`${name}: 少しずつ届くときの trace が実機と一致する`, async () => {
+    const movie = await play(await byFrame(bytes));
+    assert.deepEqual(movie.traces, realTrace(readFileSync(new URL(`expected/${name.slice(0, -4)}.drip.txt`, import.meta.url))));
+    assert.deepEqual(movie.warnings, []);
+    assert.equal(movie.loading, false);
+  });
+}
+
+const definitions = (movie) => [...movie.dictionary.values()].map((d) => [d.id, d.type, d.width, d.height]).sort((a, b) => a[0] - b[0]);
+const options = () => { let time = 0; return { now: () => time, random: () => 0.5, tick: (movie) => { time += 1000 / (movie.frameRate || 12); movie.advance(); } }; };
+
+test('すぐ全部届く SWF は、一括で読んだときと同じに動く', async () => {
+  for (const [name, bytes] of files) {
+    const results = [];
+    for (const load of [Movie.load, (b, o) => Movie.stream([b], o)]) {
+      const o = options();
+      const movie = await load(bytes, o);
+      for (let i = 0; i < 8; i++) o.tick(movie);
+      results.push([movie.traces, movie.warnings, definitions(movie), movie.fileSize, movie.loading]);
+    }
+    assert.deepEqual(results[1], results[0], name);
+  }
+});
+
+test('フレームごとに届いても、定義・フレーム・警告は一括で読んだときと揃う', async () => {
+  for (const [name, bytes] of files) {
+    if (bytes[0] !== 0x46 || (await parseSWF(bytes)).tags.filter((t) => t.code === 1).length < 2) continue;
+    const parts = await byFrame(bytes);
+    const o = options();
+    const movie = await Movie.stream((async function* () { yield parts[0]; await settle(); await settle(); await settle(); yield* parts.slice(1); })(), o);
+    await movie.received;
+    movie.avm = movie.avm2 = null; // スクリプトの結果は、届き方で変わる。ここでは読み込みだけを見る
+    o.tick(movie);
+    const whole = await Movie.load(bytes, options());
+    assert.deepEqual(definitions(movie), definitions(whole), name);
+    assert.equal(movie.rootTimeline.length, whole.rootTimeline.length, name);
+    assert.deepEqual([...movie.rootTimeline.labels], [...whole.rootTimeline.labels], name);
+    assert.equal(!!movie.rootTimeline.stream, !!whole.rootTimeline.stream, name);
+    assert.equal(movie.loading, false, name);
+  }
+});
+
+test('途中で切れたら、届いた最後のフレームで止まり、先頭へは戻らない', async () => {
+  const parts = await byFrame(files.find(([f]) => f === 'as-streamloop.swf')[1]);
+  const movie = await play(parts.slice(0, 3), { failure: new Error('connection lost') });
+  assert.equal(movie.root.currentFrame, 3);
+  assert.equal(movie.root.totalFrames, 6);
+  assert.equal(movie.loading, false);
+  assert.ok(movie.warnings.some((w) => w.includes('connection lost')));
+});
+
+test('最初のフレームより前に失敗したら、Movie.stream がその理由で失敗し、source も止まる', async () => {
+  await assert.rejects(Movie.stream(new ReadableStream({ start: (c) => c.error(new Error('no route')) })), /no route/);
+  let cancelled = false;
+  await assert.rejects(Movie.stream(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(16)), cancel: () => { cancelled = true; } })), /signature|SWF/i);
+  assert.equal(cancelled, true);
 });

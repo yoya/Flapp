@@ -3,6 +3,12 @@ import { inflateStream, joinBytes } from './inflate.js';
 import { TAG_END, lzmaBody, readMovieHeader, readSignature, readTag, readTags } from './parse.js';
 import { Reader } from './reader.js';
 
+const TAG_SHOW_FRAME = 1;
+const TAG_SOUND_STREAM_BLOCK = 19;
+// readFrames の最初の 1 つに、続けて届く分をどこまで含めるか: この時間（ミリ秒）途切れるまで、長くても FIRST_WAIT まで。
+const FIRST_QUIET = 10;
+const FIRST_WAIT = 100;
+
 /**
  * SWF を少しずつ読んで、揃ったところまでを順に返す。返すもの（どれも warnings に、前回から後に見つかった問題が入る）:
  *   { type: 'header', signature, version, fileLength, frameSize, frameRate, frameCount }  最初に 1 回
@@ -84,6 +90,65 @@ export async function* readSWF(source, { maxLength = 256 * 1024 * 1024 } = {}) {
   } finally {
     input.cancel();
   }
+}
+
+/**
+ * SWF を少しずつ読んで、ルートのフレーム（ShowFrame まで）が揃うたびに、そこまでのタグを返す: { header, tags, warnings, end }。
+ * 一度に何フレームも届けば、まとめて返す。end は、最後の 1 つだけ { complete, error, received }（readSWF の end と同じ）で、ほかは null。
+ * 最初の 1 つは、続けて届いてくる分も含める。実機は、1 フレーム目のスクリプトを動かす前に、もう届いている分を全部読むので、
+ * すぐ全部届く SWF では、1 フレーム目から後ろのラベルへも移れる（実機で確認）。
+ * ルートにストリーム音（SoundStreamBlock）があるフレームからは、最後まで届いてから、まとめて 1 つで返す
+ * （音は全部のブロックを 1 本につないで鳴らすので、途中までの分では鳴らせない）。
+ */
+export async function* readFrames(source, options) {
+  const input = open(source);
+  const parts = readSWF({
+    [Symbol.asyncIterator]: () => ({
+      next: async () => { const value = await input.next(); return { done: value === null, value }; },
+      return: () => input.cancel(),
+    }),
+  }, options);
+  let header = null, tags = [], warnings = [], hold = false;
+  let ready = 0; // tags のうち、最後の ShowFrame までの数
+  let deadline = 0; // 最初の 1 つを返すまでの期限。返した後は Infinity
+  try {
+    for (;;) {
+      const next = parts.next();
+      if (ready && deadline !== Infinity) {
+        deadline ||= performance.now() + FIRST_WAIT;
+        if (performance.now() >= deadline || !await settles(next, FIRST_QUIET)) deadline = Infinity;
+      }
+      if (ready && deadline === Infinity) {
+        yield { header, tags: tags.splice(0, ready), warnings: warnings.splice(0), end: null };
+        ready = 0;
+      }
+      const part = (await next).value;
+      warnings.push(...part.warnings);
+      if (part.type === 'header') {
+        header = part;
+      } else if (part.type === 'end') {
+        yield { header, tags, warnings, end: part };
+        return;
+      } else {
+        for (const tag of part.tags) {
+          tags.push(tag);
+          if (tag.code === TAG_SOUND_STREAM_BLOCK) hold = true;
+          if (tag.code === TAG_SHOW_FRAME && !hold) ready = tags.length;
+        }
+      }
+    }
+  } finally {
+    input.cancel();
+  }
+}
+
+// promise が ms ミリ秒のうちに決まるか（失敗でもよい）。
+async function settles(promise, ms) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, false); });
+  const result = await Promise.race([promise.then(() => true, () => true), late]);
+  clearTimeout(timer);
+  return result;
 }
 
 // source から順に取り出す。cancel は、待っている途中でも呼べる。

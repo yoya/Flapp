@@ -141,7 +141,8 @@ export const MAGIC = {
   },
   _currentframe: { get: (c) => c.currentFrame },
   _totalframes: { get: (c) => c.totalFrames },
-  _framesloaded: { get: (c) => c.totalFrames },
+  // 受け取っている間は、届いた数より 1 つ少なく、全部届くとフレーム数になる（実機で確認）。
+  _framesloaded: { get: (c) => (c.frames.partial ? Math.max(c.frames.length - 1, 0) : c.totalFrames) },
   _name: { get: (c) => c.name, set: (c, v, vm, raw) => { c.name = toStr(vm, raw); }, raw: true },
   _target: { get: (c) => c.slashPath() },
   _url: { get: () => '' },
@@ -237,7 +238,7 @@ export class MovieClipObject extends AVMObject {
     return this.clip.removed ? '' : this.clip.dotPath();
   }
 
-  play() { this.clip.playing = true; }
+  play() { this.clip.play(); }
   stop() { this.clip.playing = false; }
   nextFrame() { this.clip.gotoFrame(this.clip.currentFrame + 1, false); }
   prevFrame() { this.clip.gotoFrame(this.clip.currentFrame - 1, false); }

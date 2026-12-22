@@ -1,0 +1,24 @@
+script 1 cur=1/6 loaded=6
+enterFrame cur=2/6 loaded=6
+script 2 cur=2/6 loaded=6
+enterFrame cur=3/6 loaded=6
+script 3 cur=3/6 loaded=6
+enterFrame cur=4/6 loaded=6
+script 4 cur=4/6 loaded=6
+enterFrame cur=5/6 loaded=6
+script 5 cur=5/6 loaded=6
+enterFrame cur=6/6 loaded=6
+script 6 cur=6/6 loaded=6
+enterFrame cur=1/6 loaded=6
+script 1 cur=1/6 loaded=6
+enterFrame cur=2/6 loaded=6
+script 2 cur=2/6 loaded=6
+enterFrame cur=3/6 loaded=6
+script 3 cur=3/6 loaded=6
+enterFrame cur=4/6 loaded=6
+script 4 cur=4/6 loaded=6
+enterFrame cur=5/6 loaded=6
+script 5 cur=5/6 loaded=6
+enterFrame cur=6/6 loaded=6
+script 6 cur=6/6 loaded=6
+enterFrame cur=1/6 loaded=6

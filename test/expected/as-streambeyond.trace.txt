@@ -1,0 +1,4 @@
+script 1 cur=1/6 loaded=6
+enterFrame cur=1/6 loaded=6
+after cur=6/6 loaded=6
+enterFrame cur=6/6 loaded=6

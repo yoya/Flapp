@@ -1,0 +1,6 @@
+constructor 1 6 6
+script 1 cur=1/6 loaded=6 false
+after cur=1/6 loaded=6 false
+script 5 cur=5/6 loaded=6 true
+enterFrame cur=6/6 loaded=6 true
+script 6 cur=6/6 loaded=6 true
