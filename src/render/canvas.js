@@ -472,9 +472,8 @@ export class CanvasRenderer {
       grid.push({ s: toDevice(u, v), t: { x: 1 + (u - x0) * kx, y: 1 + (v - y0) * ky } });
     }
     const at = (i, j) => grid[j * (N + 1) + i];
-    // 三角形は、継ぎ目が見えないよう少し重ねて貼る。重なったところの半透明が濃くならないよう、別の画像に「置き換え」で貼ってから重ねる。
+    // 三角形は、継ぎ目が見えないよう少し重ねて貼る。重なったところの半透明が濃くならないよう、別の画像に置き換えで貼ってから重ねる。
     const layer = this.#acquireLayer();
-    layer.ctx.globalCompositeOperation = 'copy';
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
       for (const tri of [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]]) {
         if (tri.some((p) => !p.s)) continue;
@@ -506,6 +505,12 @@ export class CanvasRenderer {
     ctx.lineTo(...grow(s1));
     ctx.lineTo(...grow(s2));
     ctx.closePath();
+    // 置き換え: 前の色を三角形の形に消してから、同じ形に切り抜いた絵を足す。'copy' は、切り抜きの縁の扱いがブラウザによって違い、
+    // Safari では継ぎ目が透ける。
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = '#000';
+    ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
     ctx.clip();
     ctx.setTransform(a, bb, c, d, e, f);
     ctx.drawImage(texture, 0, 0);
