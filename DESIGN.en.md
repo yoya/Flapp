@@ -148,7 +148,7 @@ The playback page, the embedded player (`<flapp-player>`), and the inspector pag
 Not possible: hover (moving the mouse over something without pressing), input with two or more fingers (only the first finger is used), and the right-click menu. SWFs that are controlled with keys
 need an external keyboard.
 
-This was checked in a desktop browser set to a smartphone screen size and touch input. On iPhone, drawing, dragging, text input, choosing a sample, and the inspector page were also checked in the iOS Simulator (Safari on iOS 26.3).
+This was checked in a desktop browser set to a smartphone screen size and touch input. On iPhone, drawing, dragging, text input, choosing a sample, and the inspector page were also checked in the iOS Simulator (Safari on iOS 26.3). On iOS 27.2, the drawing of shapes, lines, text, bitmaps, and filters was compared with the screen of the real player.
 It has not yet been checked on Android or on real devices (iPhone or Android).
 
 # Builds with fewer features
