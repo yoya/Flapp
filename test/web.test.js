@@ -550,6 +550,17 @@ test('枠: 片方しか決まっていなければ、ステージの大きさの
   assert.deepEqual([el.movie.viewport, el.movie.scaleMode, canvas.style.position], [null, 'showAll', '']);
 });
 
+test('枠の合わせ方: box-fit は、読み直さずにその場で効き、SWF の scaleMode より優先する', async (t) => {
+  const { el, requests } = await framed(t, { scale: 'noscale', 'box-fit': 'cover' }, { width: 480, height: 480 });
+  const { movie } = el;
+  assert.deepEqual([movie.view().a, movie.stageSize()], [3, { width: 240, height: 160 }]);
+  el.setAttribute('box-fit', 'contain');
+  assert.deepEqual(movie.view(), { a: 2, d: 2, tx: 0, ty: 80 });
+  el.setAttribute('box-fit', 'xx'); // SWF に任せる
+  assert.deepEqual([movie.view().a, movie.stageSize()], [1, { width: 480, height: 480 }]);
+  assert.deepEqual([el.movie === movie, requests.length, movie.displayState], [true, 1, 'normal']);
+});
+
 test('ページの幅に収めて縮むときは、見える大きさの細かさで描く', async (t) => {
   let shown = '120px';
   const { el, canvas, resize } = await framed(t, {}, { width: 0, height: 0 });

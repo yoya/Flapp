@@ -154,6 +154,14 @@ test('枠の大きさと置き方を渡すと、最初のフレームのスク�
   movie.setFullscreen(true, SCREEN);
   movie.setFullscreen(false);
   assert.deepEqual([movie.displayState, movie.viewport], ['normal', { ...FRAME, width: 500 }]);
+  // 枠の合わせ方（fit）は、スクリプトの scaleMode より優先し、全画面では効かない
+  movie.setFullscreenFit(null);
+  movie.setViewport({ width: 480, height: 480, ratio: 1, fit: 'showAll' });
+  assert.deepEqual([movie.view(), movie.stageSize()], [{ a: 2, d: 2, tx: 0, ty: 80 }, { width: 240, height: 160 }]);
+  movie.setFullscreen(true, SCREEN);
+  assert.equal(movie.view().a, 1);
+  movie.setFullscreen(false);
+  assert.equal(movie.view().a, 2);
 });
 
 test('線の太さ: 大きさを変えた実機と同じ刻みで、装置の画素に合わせる', () => {

@@ -18,6 +18,7 @@
 //       fullscreen-fit（全画面で、縦横の比が合わないときの合わせ方。contain: 全体を収める、cover: 余白なしで、はみ出しは切る、fill: 比を無視して引き伸ばす。
 //       付けると、全画面の中に切り替えのボタンも出る。付けなければ、SWF の scaleMode に従う）、
 //       scale / salign（CSS で幅と高さの両方を決めた枠への、ステージの置き方。Flash の埋め込みのタグと同じ値）、
+//       box-fit（その枠での合わせ方を、SWF の scaleMode より優先して決める。値は fullscreen-fit と同じで、読み直さずに変えられる）、
 //       flash-lite（FSCommand2 を Flash Lite として実行し、fscommand2 のイベントで知らせる。detail.result に結果を入れる。
 //       FullScreen は、ページが結果を入れなければ、allowfullscreen が "true" のとき全画面にする。全画面でも、Enter と 0〜9・*・# は届く）。
 // プロパティ: movie（再生中の Movie）、メソッド: load(url か bytes, { label })、stop()、enterFullscreen() / exitFullscreen()（ページの側から全画面にする。属性は要らない）。
@@ -291,7 +292,7 @@ export function attachInput(canvas, getMovie, after = () => {}) {
 }
 
 export class FlappPlayer extends HTMLElement {
-  static observedAttributes = ['src', 'trust', 'encoding', 'match-player', 'allow-networking', 'allow-origins', 'credentials', 'allow-navigation', 'redirect-to', 'flash-lite', 'scale', 'salign', 'fullscreen-fit'];
+  static observedAttributes = ['src', 'trust', 'encoding', 'match-player', 'allow-networking', 'allow-origins', 'credentials', 'allow-navigation', 'redirect-to', 'flash-lite', 'scale', 'salign', 'fullscreen-fit', 'box-fit'];
   #canvas = document.createElement('canvas');
   #renderer = new CanvasRenderer(this.#canvas);
   #drawnShrink = 1; // 最後に描いたときの #shrink()
@@ -428,6 +429,7 @@ export class FlappPlayer extends HTMLElement {
       this.#draw();
       return;
     }
+    if (name === 'box-fit') { this.#resized(); return; }
     if (!this.isConnected) return;
     if (name === 'src') this.#fetch();
     else if (this.#source && !this.#source.bytes) this.#fetch(); // streaming: バイト列は残していないので、取り直す
@@ -500,7 +502,7 @@ export class FlappPlayer extends HTMLElement {
     return 0;
   }
 
-  #fit() { return FITS[this.getAttribute('fullscreen-fit')]?.[0] ?? null; }
+  #fit(name = 'fullscreen-fit') { return FITS[this.getAttribute(name)]?.[0] ?? null; }
 
   // 合わせ方のボタンに今の合わせ方を出し、しばらく見せる。全画面でないか、属性が無ければ隠す。
   #showFit() {
@@ -533,7 +535,7 @@ export class FlappPlayer extends HTMLElement {
     style.position = 'absolute';
     const width = Math.round(this.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight));
     style.position = position;
-    return width > 0 ? { width, height, ratio: window.devicePixelRatio || 1 } : null;
+    return width > 0 ? { width, height, ratio: window.devicePixelRatio || 1, fit: this.#fit('box-fit') } : null;
   }
 
   // 枠の大きさが変わったら、ムービーへ伝える。全画面の間と、隠れている間（display: none）は、そのまま。
@@ -541,7 +543,7 @@ export class FlappPlayer extends HTMLElement {
     const { movie } = this;
     if (!movie || this.#isFull() || movie.displayState !== 'normal' || !this.getClientRects().length) return;
     const box = this.#box(), now = movie.viewport;
-    if (box?.width === now?.width && box?.height === now?.height && box?.ratio === now?.ratio) {
+    if (box?.width === now?.width && box?.height === now?.height && box?.ratio === now?.ratio && box?.fit === now?.fit) {
       if (!box && this.#shrink() !== this.#drawnShrink) this.#draw();
       return;
     }

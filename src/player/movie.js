@@ -223,7 +223,8 @@ export class Movie {
    *             ビットマップ）だけに使う。省略すると、それらの画素は透明（読み込んだ画像）か白（クラスのビットマップ）になる
    *   rasterize: (movie, 表示オブジェクト, 行列, 幅, 高さ) => RGBA   表示オブジェクトを画像に描く処理（AS3 の BitmapData.draw 用。
    *             ブラウザでは CanvasRenderer の rasterizer()）。省略すると、表示オブジェクトの draw は警告を残して何もしない
-   *   viewport: ステージを映す枠の大きさ { width, height, ratio }（px）。省略すると、ステージと同じ。後から変えるときは setViewport
+   *   viewport: ステージを映す枠の大きさ { width, height, ratio }（px）。省略すると、ステージと同じ。後から変えるときは setViewport。
+   *             fit（setFullscreenFit と同じ値）も入れると、全画面でない間の合わせ方を、スクリプトの scaleMode より優先して決める
    *   scaleMode: 枠への合わせ方の初期値（'showAll' / 'noBorder' / 'exactFit' / 'noScale'。既定は 'showAll'）。スクリプトが変えられる
    *   align: 揃える辺の初期値（T B L R のうち、含むもの。既定は中央）。スクリプトが変えられる
    *   fullscreen: スクリプトによる全画面の出入り。省略すると、スクリプトが頼んでも何も起きない（許されていることにはなる）。
@@ -841,7 +842,7 @@ export class Movie {
   #frame = null; // 全画面でないときの表示領域（全画面から出ると、これに戻る）
   #fullLayout = false; // ステージを全画面の置き方にしているか（状態が変わって fullScreen のイベントが届く間は、まだ前のまま）
 
-  #fit() { return this.#fullLayout ? this.fullscreenFit : null; }
+  #fit() { return (this.#fullLayout ? this.fullscreenFit : this.viewport?.fit) ?? null; }
 
   #fullScreenRegion() {
     const r = this.fullScreenRect;
@@ -879,7 +880,7 @@ export class Movie {
     this.runActions();
   }
 
-  /** ホストが、表示領域の大きさ { width, height, ratio }（px。null ならステージと同じ）を伝える。 */
+  /** ホストが、表示領域の大きさ { width, height, ratio, fit }（px。null ならステージと同じ。fit は省略できる）を伝える。 */
   setViewport(viewport) {
     if (this.displayState === 'normal') this.#frame = viewport;
     this.#guard(() => this.#relayout(() => { this.viewport = viewport; }));

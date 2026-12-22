@@ -44,6 +44,7 @@ ES モジュールを読むので、ファイルではなく http で配信し�
 | `allowFullScreen` | `"true"` なら、SWF のスクリプトが、利用者の操作の直後に全画面にするのを許す（[詳細](DESIGN.md#全画面)） |
 | `allowFullScreenInteractive` | `allowFullScreen` に加えて `"true"` にすると、文字も打てる全画面（`fullScreenInteractive`）も許す。文字を打てるのは、利用者が「許可」を押してから |
 | `scale`、`salign` | CSS で決めた枠への、ステージの置き方（[詳細](DESIGN.md#大きさ入力音)）。`scale` は `showall`（既定）、`noborder`、`exactfit`、`noscale`。`salign` は寄せる辺で、`t`・`b`・`l`・`r` の組み合わせ |
+| `box-fit` | CSS で決めた枠での合わせ方を、SWF に任せずに決める。値は `fullscreen-fit` と同じ。読み直さずに変えられる |
 | `fullscreen-fit` | 全画面で縦横の比が合わないときの合わせ方。`contain`（全体を収める）、`cover`（余白なしで、はみ出しは切る）、`fill`（比を無視して引き伸ばす）。付けると、全画面の中に切り替えのボタンも出る |
 | `encoding` | SWF 5 以前の文字コード（省略するとブラウザの言語から決める） |
 | `match-player` | 実機が映さないもの（回転した端末のフォントの文字欄など）を映さない |

@@ -109,6 +109,7 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
 - 4K（3840×2160）を超える画素数の画面や枠では、描く細かさを抑えて広げます。
 
 コードから使うときは、`Movie.load` の `fullscreen` オプションと、`movie.setFullscreen()`・`movie.setViewport()`・`movie.setFullscreenFit()`・`movie.toStage()` を使います。
+全画面でない間の合わせ方は、`movie.setViewport()` に渡す `fit` で決めます。
 
 ## 大きさ・入力・音
 
@@ -118,6 +119,7 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
 - `displayState` は `normal` のままで、許可の属性は要らず、キーも制限しません。
 - 置き方の初期値は `scale`（`showall`・`noborder`・`exactfit`・`noscale`）と `salign`（`t`・`b`・`l`・`r` の組み合わせ。省略すると中央）で決めます。
   スクリプトは `Stage.scaleMode` と `Stage.align` で変えられます。
+- `box-fit` を付けると、合わせ方を SWF ではなくページが決めます。値と効き方は `fullscreen-fit` と同じで、全画面でない間だけ効きます。
 - 枠の大きさは、最初のフレームのスクリプトから見えます。枠が変わると、`noScale` のときだけ `resize`（`onResize`）が届き、`stageWidth` なども変わります。
 - 幅か高さの片方だけを決めたとき、親の高さが決まっていない `height: 100%`、`min-height` だけのときは、枠とは見なさず、ステージの大きさのまま映します
   （はみ出す幅は、比を保って縮めます。描いた絵を縮めるのではなく、縮んだ大きさで描きます）。

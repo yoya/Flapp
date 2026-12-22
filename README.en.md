@@ -44,6 +44,7 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
 | `allowFullScreen` | With `"true"`, let the SWF's scripts go full screen right after a user action ([details](DESIGN.en.md#full-screen)) |
 | `allowFullScreenInteractive` | With `"true"` in addition to `allowFullScreen`, also allow full screen with text input (`fullScreenInteractive`). Text can be typed only after the user presses "Allow" |
 | `scale`, `salign` | How the stage is placed in a box sized with CSS ([details](DESIGN.en.md#size-input-and-sound)). `scale` is `showall` (the default), `noborder`, `exactfit`, or `noscale`. `salign` is the edges to align to, a combination of `t`, `b`, `l`, and `r` |
+| `box-fit` | Choose the fit in a box sized with CSS instead of leaving it to the SWF. The values are the same as for `fullscreen-fit`. It can be changed without loading the SWF again |
 | `fullscreen-fit` | How to fit the picture in full screen when the aspect ratios differ: `contain` (show all of it), `cover` (no margins, cropping the rest), or `fill` (stretch, ignoring the ratio). It also adds a button for switching in full screen |
 | `encoding` | The character encoding for SWF 5 and earlier (by default it is chosen from the browser's language) |
 | `match-player` | Do not show what the real player does not show, such as rotated text fields in device fonts |

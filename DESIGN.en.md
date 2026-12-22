@@ -114,6 +114,7 @@ area. It is computed in one place, [src/player/view.js](src/player/view.js), and
 - On screens and in boxes with more pixels than 4K (3840×2160), the picture is drawn less finely and enlarged.
 
 In code, use the `fullscreen` option of `Movie.load` with `movie.setFullscreen()`, `movie.setViewport()`, `movie.setFullscreenFit()`, and `movie.toStage()`.
+The fit while not in full screen is the `fit` passed to `movie.setViewport()`.
 
 ## Size, input, and sound
 
@@ -123,6 +124,7 @@ The size is the SWF's stage size. When the page sets both the width and the heig
 - `displayState` stays `normal`, no permission attribute is needed, and keys are not limited.
 - The initial placement is set with `scale` (`showall`, `noborder`, `exactfit`, or `noscale`) and `salign` (a combination of `t`, `b`, `l`, and `r`; centered if omitted).
   Scripts can change it with `Stage.scaleMode` and `Stage.align`.
+- With `box-fit`, the page chooses the fit instead of the SWF. The values and the effect are the same as for `fullscreen-fit`, only while not in full screen.
 - The scripts of the first frame already see the size of the box. When the box changes, `resize` (`onResize`) arrives and `stageWidth` and so on change only with `noScale`.
 - When only the width or only the height is set, when `height: 100%` is used in a parent without a definite height, or when there is only `min-height`, it is not treated as a box
   and the SWF is shown at the stage size (shrunk with its ratio kept if it is too wide; it is drawn at the smaller size, not drawn and then shrunk).
