@@ -63,6 +63,77 @@ export async function inflate(data, limit, { partial = false } = {}) {
   return { bytes, truncated, damaged };
 }
 
+/**
+ * zlib 形式のデータを、届いた分ずつ展開する。
+ * 壊れたデータでは、壊れているところまでに展開できる分を必ず全部返す（DecompressionStream は、誤りを見つけると、まだ渡していない
+ * 出力を捨てることがある。どれだけ捨てるかは実装によるので、足りない分は同期版の展開器で作り直す）。
+ * @param {() => Promise<Uint8Array | null>} next  次の圧縮データ（終わりなら null）。失敗しない（例外を投げない）こと
+ * @param {number} limit  出力の上限バイト数
+ * @param {{ truncated?: boolean, damaged?: string }} status  上限で打ち切ったか、壊れていたかを、終わったときに入れる
+ */
+export async function* inflateStream(next, limit, status) {
+  const stream = new DecompressionStream('deflate');
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+  writer.closed.catch(() => {});
+  let held = []; // 渡した圧縮データ（作り直すときに使う）
+  // 書き込み側の失敗は、読み取り側の誤りとして現れる。書き込みは出力が読まれるまで待つので、展開後のデータは溜まらない。
+  const pump = (async () => {
+    try {
+      for (let chunk; (chunk = await next());) {
+        held?.push(chunk);
+        await writer.write(chunk);
+      }
+      await writer.close();
+    } catch { /* 読み取り側で扱う */ }
+  })();
+  let total = 0;
+  try {
+    for (;;) {
+      let result;
+      try {
+        result = await reader.read();
+      } catch (e) {
+        await pump;
+        status.damaged = reason(e);
+        const input = joinBytes(held);
+        const headOk = input.length >= 2 && (input[0] & 0x0f) === 8 && ((input[0] << 8) | input[1]) % 31 === 0;
+        const all = headOk ? inflateSync(input, 2, limit, null, true) : null;
+        if (all && all.length > total) yield all.subarray(total);
+        return;
+      }
+      if (result.done) return;
+      const { value } = result;
+      if (total + value.length > limit) {
+        status.truncated = true;
+        const rest = value.subarray(0, limit - total);
+        total = limit;
+        held = null;
+        reader.cancel().catch(() => {});
+        yield rest;
+        await pump;
+        return;
+      }
+      total += value.length;
+      yield value;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+
+/** バイト列の並びを 1 つにつなぐ（1 つだけなら、写さずにそのまま返す）。 */
+export function joinBytes(chunks) {
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
 // --- 同期版の展開（RFC 1951 の deflate）。ByteArray.uncompress や Screen Video のように、その場で結果が要るところで使う。 ---
 const LENGTH_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
 const LENGTH_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
@@ -88,9 +159,10 @@ function huffman(lengths) {
  * @param {number} start  deflate のストリームが始まる位置
  * @param {number} limit  出力の上限バイト数（超えたら失敗）
  * @param {Uint8Array | null} [dictionary]  ストリームより前にあったことにするデータ（距離の参照先になる。出力には含めない）
- * @returns {Uint8Array | null} 壊れたデータや上限の超過なら null
+ * @param {boolean} [partial]  真なら、壊れたデータや上限の超過でも、そこまでに展開できた分を返す
+ * @returns {Uint8Array | null} 壊れたデータや上限の超過なら null（partial が偽のとき）
  */
-export function inflateSync(data, start, limit, dictionary = null) {
+export function inflateSync(data, start, limit, dictionary = null, partial = false) {
   let pos = start;
   let hold = 0;
   let held = 0;
@@ -190,8 +262,8 @@ export function inflateSync(data, start, limit, dictionary = null) {
       }
     }
   } catch (e) {
-    if (e instanceof RangeError) return null;
-    throw e;
+    if (!(e instanceof RangeError)) throw e;
+    if (!partial) return null;
   }
   return out.subarray(before, size);
 }
