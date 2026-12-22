@@ -8,6 +8,12 @@
   input, select, button, ::file-selector-button { font: inherit; }
   flapp-player { margin: 12px 0; border: 1px solid #888; box-sizing: border-box; }
   canvas { margin: 12px 0; border: 1px solid #888; max-width: 100%; height: auto; box-sizing: border-box; }
+  /* ブラウザの枠いっぱい（端末の全画面とは別。SWF からは、大きな枠に貼られただけに見える） */
+  html.wide { overflow: hidden; }
+  html.wide #player, html.wide #flv { position: fixed; inset: 0; z-index: 1; width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-width: none; margin: 0; border: 0; background: #000; object-fit: contain; }
+  #wide-bar { display: none; position: fixed; z-index: 2; top: 8px; right: 8px; gap: 8px; }
+  html.wide #wide-bar.shown { display: flex; }
+  #wide-bar button { min-width: 40px; height: 40px; padding: 0 14px; border: 1px solid #fff; border-radius: 20px; background: rgba(0, 0, 0, .6); color: #fff; }
   canvas:fullscreen { border: 0; background: #000; object-fit: contain; }
   #info, #warnings, #traces { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
   #warnings { color: #a40; }
@@ -37,6 +43,7 @@
 </p>
 <p>
   <button type="button" id="full" disabled>全画面</button>
+  <button type="button" id="wide" disabled>ブラウザの枠いっぱい</button>
   <label>合わせ方:
     <select id="fit">
       <option value="contain">全体を収める</option>
@@ -51,6 +58,7 @@
 </p>
 <flapp-player id="player" style="display: none"></flapp-player>
 <canvas id="flv" style="display: none"></canvas>
+<div id="wide-bar"><button type="button" id="wide-fit"></button><button type="button" id="wide-close" aria-label="ブラウザの枠いっぱいの表示を終わる">×</button></div>
 <div id="info"></div>
 <div id="warnings"></div>
 <div id="traces"></div>
@@ -93,9 +101,13 @@
   const fit = document.getElementById('fit');
   const allowFull = document.getElementById('allow-full');
   const full = document.getElementById('full');
-  const applyFit = () => { if (fit.value) player.setAttribute('fullscreen-fit', fit.value); else player.removeAttribute('fullscreen-fit'); };
+  const wideFit = document.getElementById('wide-fit');
+  const applyFit = () => {
+    for (const name of ['fullscreen-fit', 'box-fit']) { if (fit.value) player.setAttribute(name, fit.value); else player.removeAttribute(name); }
+    wideFit.textContent = fit.selectedOptions[0].text.replace(/（.*/, '');
+  };
   fit.addEventListener('change', applyFit);
-  player.addEventListener('fullscreen', () => { fit.value = player.getAttribute('fullscreen-fit') ?? ''; });
+  player.addEventListener('fullscreen', () => { fit.value = player.getAttribute('fullscreen-fit') ?? ''; applyFit(); });
   allowFull.addEventListener('change', () => player.setAttribute('allowfullscreen', allowFull.checked));
   const allowInteractive = document.getElementById('allow-interactive');
   allowInteractive.addEventListener('change', () => player.setAttribute('allowfullscreeninteractive', allowInteractive.checked));
@@ -106,6 +118,46 @@
     if (player.movie) player.enterFullscreen();
     else canvas.requestFullscreen?.().catch((e) => { warnings.textContent += `${e.message}\n`; }); // FLV
   });
+
+  // ブラウザの枠いっぱい: 端末の全画面と違って、キーは制限しない。Esc か × で戻る。ボタンは、操作が 3 秒なければ隠れる。
+  const wide = document.getElementById('wide');
+  const bar = document.getElementById('wide-bar');
+  const isWide = () => document.documentElement.classList.contains('wide');
+  let barTimer = 0, scrolled = 0;
+  const showBar = () => {
+    if (!isWide()) return;
+    bar.className = 'shown';
+    clearTimeout(barTimer);
+    barTimer = setTimeout(() => { bar.className = ''; }, 3000);
+  };
+  let touched = false; // 最後に押したのがタッチか
+  addEventListener('pointerdown', (e) => { touched = e.pointerType === 'touch'; }, { capture: true });
+  // すぐに、キーが SWF に届くようにする。タッチでは、画面のキーボードが出てしまうので、移さない。
+  const focusPlayer = () => { if (!touched) player.shadowRoot.querySelector('canvas').focus(); };
+  const setWide = (on) => {
+    if (on === isWide()) return;
+    if (on) scrolled = scrollY;
+    document.documentElement.classList.toggle('wide', on);
+    for (const el of document.body.children) if (![player, canvas, bar].includes(el)) el.inert = on; // 隠れているものに、Tab で移らないようにする
+    if (on) {
+      wideFit.hidden = !player.movie; // FLV は、いつも全体を収める
+      focusPlayer();
+      showBar();
+    } else {
+      scrollTo(0, scrolled); // 絵がページの並びから抜けて、位置がずれていることがある
+      wide.focus({ preventScroll: true });
+    }
+  };
+  wide.addEventListener('click', () => setWide(true));
+  document.getElementById('wide-close').addEventListener('click', () => setWide(false));
+  wideFit.addEventListener('click', () => { fit.selectedIndex = (fit.selectedIndex + 1) % fit.length; applyFit(); focusPlayer(); });
+  for (const type of ['pointermove', 'pointerdown']) addEventListener(type, showBar, { capture: true });
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.isComposing || !isWide() || document.fullscreenElement || player.hasAttribute('fills-window')) return; // 端末の全画面の間は、そちらを先に終わる
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    setWide(false);
+  }, { capture: true });
 
   // URL に ?matchPlayer を付けると、実機が映さないもの（インターレースの VP6）を、実機と同じに映さない。
   const matchPlayer = query.has('matchPlayer');
@@ -124,6 +176,7 @@
       flv = parseFLV(new Uint8Array(bytes));
     } catch (e) {
       info.textContent = `${label}: ${e.message}`;
+      setWide(false);
       return;
     }
     const started = performance.now();
@@ -135,6 +188,8 @@
     stopVideo = () => { playback.close(); videoSounds = null; };
     canvas.style.display = 'block';
     full.disabled = !canvas.requestFullscreen;
+    wide.disabled = false;
+    wideFit.hidden = true;
     const ctx = canvas.getContext('2d');
     timer = setInterval(() => {
       const image = playback.image();
@@ -165,11 +220,12 @@
   }
   player.addEventListener('trace', (e) => trace(e.detail));
   player.addEventListener('warning', (e) => { warnings.textContent += `${e.detail}\n`; });
-  player.addEventListener('error', (e) => { info.textContent = `${label}: ${e.detail}`; });
+  player.addEventListener('error', (e) => { info.textContent = `${label}: ${e.detail}`; setWide(false); });
   player.addEventListener('loaded', () => {
     const { movie } = player;
     player.style.display = '';
-    full.disabled = false;
+    full.disabled = wide.disabled = false;
+    wideFit.hidden = false;
     clearInterval(timer);
     let shown = 0;
     const show = () => {
@@ -195,7 +251,7 @@
     stopVideo = () => {};
     player.stop(); // 替える前のムービーの SharedObject を保存して、止める
     player.style.display = canvas.style.display = 'none';
-    full.disabled = true;
+    full.disabled = wide.disabled = true;
     clear();
     label = name;
     if (String.fromCharCode(...new Uint8Array(bytes, 0, Math.min(3, bytes.byteLength))) === 'FLV') playFLV(bytes);

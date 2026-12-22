@@ -71,6 +71,7 @@ The output of `trace()`, the URLs the script requested, and warnings are shown b
 the script can use the network and navigate the page. Do not turn this on for SWFs you do not trust.
 
 The "全画面" (full screen) button fills the screen. When the aspect ratios differ, choose the fit from the list or with the button shown in full screen (FLV files always show all of the picture).
+The "ブラウザの枠いっぱい" (fill the browser window) button fills the browser's viewport without going full screen on the device. Keys are not limited, and the fit can be chosen in the same way. Esc or the × at the top right goes back.
 The SWF itself can go full screen only when "allowFullScreen" is turned on. For SWFs made for mobile phones (Flash Lite), also turn on "携帯の SWF" (mobile phone SWF).
 
 It also works on iPhone and Android screens. A tap is a click, and moving a finger is a drag ([what is not possible, and where it was checked](DESIGN.en.md#behavior-on-smartphones)).

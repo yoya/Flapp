@@ -125,6 +125,8 @@ The size is the SWF's stage size. When the page sets both the width and the heig
 - The initial placement is set with `scale` (`showall`, `noborder`, `exactfit`, or `noscale`) and `salign` (a combination of `t`, `b`, `l`, and `r`; centered if omitted).
   Scripts can change it with `Stage.scaleMode` and `Stage.align`.
 - With `box-fit`, the page chooses the fit instead of the SWF. The values and the effect are the same as for `fullscreen-fit`, only while not in full screen.
+- "ブラウザの枠いっぱい" (fill the browser window) on the playback page stretches the element over the viewport with CSS and uses this box. To the SWF it looks
+  as if it were simply placed in a large box.
 - The scripts of the first frame already see the size of the box. When the box changes, `resize` (`onResize`) arrives and `stageWidth` and so on change only with `noScale`.
 - When only the width or only the height is set, when `height: 100%` is used in a parent without a definite height, or when there is only `min-height`, it is not treated as a box
   and the SWF is shown at the stage size (shrunk with its ratio kept if it is too wide; it is drawn at the smaller size, not drawn and then shrunk).
