@@ -86,17 +86,17 @@ The usage is the same; only the file you load changes.
 
 | Profile | Left out | Size | gzip |
 |---|---|---|---|
-| `full` | nothing (the latest Flash Player) | 510 KB | 178 KB |
-| `flashplayer-8` | ActionScript 3, LZMA compression, H.264 | 286 KB | 102 KB |
-| `flashlite-4` | LZMA compression | 508 KB | 176 KB |
-| `flashlite-2` (Flash Lite 1.1 / 2.0) | ActionScript 3, video, LZMA compression, filters, `flash.geom`, `BitmapData` | 230 KB | 81 KB |
-| `no-video` | video | 488 KB | 169 KB |
-| `no-avm2` | ActionScript 3 | 290 KB | 104 KB |
-| `no-avm2-no-video` | ActionScript 3, video | 267 KB | 95 KB |
-| `as3-only` | ActionScript 1 / 2 | 417 KB | 147 KB |
-| `animation-only` | ActionScript 1 / 2 / 3, video | 155 KB | 57 KB |
+| `full` | nothing (the latest Flash Player) | 523 KB | 182 KB |
+| `flashplayer-8` | ActionScript 3, LZMA compression, H.264 | 298 KB | 107 KB |
+| `flashlite-4` | LZMA compression | 521 KB | 181 KB |
+| `flashlite-2` (Flash Lite 1.1 / 2.0) | ActionScript 3, video, LZMA compression, filters, `flash.geom`, `BitmapData` | 242 KB | 85 KB |
+| `no-video` | video | 501 KB | 173 KB |
+| `no-avm2` | ActionScript 3 | 302 KB | 108 KB |
+| `no-avm2-no-video` | ActionScript 3, video | 280 KB | 100 KB |
+| `as3-only` | ActionScript 1 / 2 | 429 KB | 151 KB |
+| `animation-only` | ActionScript 1 / 2 / 3, video | 166 KB | 61 KB |
 
-(Sizes are as of 1.4.1. The unbundled `web/flapp.js` is 74 files, 1,156 KB, or 394 KB with gzip.)
+(Sizes are as of 2.0.0. The unbundled `web/flapp.js` is 75 files, 1,198 KB, or 408 KB with gzip.)
 
 A SWF that needs a feature that was left out plays without it and leaves a warning. To show VP6 video, place `dist/flapp-vp6.js` next to the bundle
 ([details of the profiles and the VP6 decoder](DESIGN.en.md#builds-with-fewer-features)).

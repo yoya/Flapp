@@ -86,17 +86,17 @@ node tools/build.js flashlite-2  # 構成を選んで作る
 
 | 構成 | 外すもの | 大きさ | gzip |
 |---|---|---|---|
-| `full` | なし（最新の Flash Player 相当） | 510 KB | 178 KB |
-| `flashplayer-8` | ActionScript 3、LZMA 圧縮、H.264 | 286 KB | 102 KB |
-| `flashlite-4` | LZMA 圧縮 | 508 KB | 176 KB |
-| `flashlite-2`（Flash Lite 1.1 / 2.0） | ActionScript 3、ビデオ、LZMA 圧縮、フィルタ・`flash.geom`・`BitmapData` | 230 KB | 81 KB |
-| `no-video` | ビデオ | 488 KB | 169 KB |
-| `no-avm2` | ActionScript 3 | 290 KB | 104 KB |
-| `no-avm2-no-video` | ActionScript 3、ビデオ | 267 KB | 95 KB |
-| `as3-only` | ActionScript 1 / 2 | 417 KB | 147 KB |
-| `animation-only` | ActionScript 1 / 2 / 3、ビデオ | 155 KB | 57 KB |
+| `full` | なし（最新の Flash Player 相当） | 523 KB | 182 KB |
+| `flashplayer-8` | ActionScript 3、LZMA 圧縮、H.264 | 298 KB | 107 KB |
+| `flashlite-4` | LZMA 圧縮 | 521 KB | 181 KB |
+| `flashlite-2`（Flash Lite 1.1 / 2.0） | ActionScript 3、ビデオ、LZMA 圧縮、フィルタ・`flash.geom`・`BitmapData` | 242 KB | 85 KB |
+| `no-video` | ビデオ | 501 KB | 173 KB |
+| `no-avm2` | ActionScript 3 | 302 KB | 108 KB |
+| `no-avm2-no-video` | ActionScript 3、ビデオ | 280 KB | 100 KB |
+| `as3-only` | ActionScript 1 / 2 | 429 KB | 151 KB |
+| `animation-only` | ActionScript 1 / 2 / 3、ビデオ | 166 KB | 61 KB |
 
-（大きさは 1.4.1 の時点。束ねない `web/flapp.js` は、74 ファイルで 1,156 KB、gzip で 394 KB です。）
+（大きさは 2.0.0 の時点。束ねない `web/flapp.js` は、75 ファイルで 1,198 KB、gzip で 408 KB です。）
 
 外した機能が要る SWF は、警告を残して、その機能なしで再生します。VP6 のビデオを映すときは、`dist/flapp-vp6.js` を束の横に置いてください
 （[構成と VP6 の復号器の詳細](DESIGN.md#機能を絞った版)）。
