@@ -106,7 +106,7 @@ The usage is the same; only the file you load changes.
 | `as3-only` | ActionScript 1 / 2 | 457 KB | 161 KB |
 | `animation-only` | ActionScript 1 / 2 / 3, video | 192 KB | 70 KB |
 
-(Sizes are as of 2.2.0. The unbundled `web/flapp.js` is 78 files, 1,273 KB, or 433 KB with gzip.)
+(Sizes are as of 2.3.0. The unbundled `web/flapp.js` is 78 files, 1,274 KB, or 433 KB with gzip.)
 
 A SWF that needs a feature that was left out plays without it and leaves a warning. To show VP6 video, place `dist/flapp-vp6.js` next to the bundle
 ([details of the profiles and the VP6 decoder](DESIGN.en.md#builds-with-fewer-features)).

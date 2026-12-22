@@ -106,7 +106,7 @@ node tools/build.js flashlite-2  # 構成を選んで作る
 | `as3-only` | ActionScript 1 / 2 | 457 KB | 161 KB |
 | `animation-only` | ActionScript 1 / 2 / 3、ビデオ | 192 KB | 70 KB |
 
-（大きさは 2.2.0 の時点。束ねない `web/flapp.js` は、78 ファイルで 1,273 KB、gzip で 433 KB です。）
+（大きさは 2.3.0 の時点。束ねない `web/flapp.js` は、78 ファイルで 1,274 KB、gzip で 433 KB です。）
 
 外した機能が要る SWF は、警告を残して、その機能なしで再生します。VP6 のビデオを映すときは、`dist/flapp-vp6.js` を束の横に置いてください
 （[構成と VP6 の復号器の詳細](DESIGN.md#機能を絞った版)）。
