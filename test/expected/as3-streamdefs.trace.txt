@@ -1,0 +1,11 @@
+constructor cur=1 class=false box=0
+script 1 cur=1 class=false box=0
+enterFrame cur=2 class=false box=0
+script 2 cur=2 class=false box=0
+after goto cur=2 class=false box=0
+LateClass initialized
+script 5 cur=5 class=true box=1
+enterFrame cur=5 class=true box=1
+script 2 cur=2 class=true box=1
+back cur=2 class=true box=1
+enterFrame cur=2 class=true box=1

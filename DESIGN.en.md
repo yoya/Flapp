@@ -45,6 +45,9 @@ as in the real player (scripts that watch the loading progress also work as in t
   and resume after 5 more seconds have been buffered. Scripts can change this time with `_soundbuftime` (`SoundMixer.bufferTime` in AS3).
 - SWFs loaded by scripts (`loadMovie`, `Loader`) are still shown after they have arrived completely.
 
+ActionScript 3 code, links between symbols and classes, and export names for `attachMovie` become available when the playhead first enters the frame that contains them.
+This is also true for a SWF that has arrived completely (as in the real player).
+
 With `Movie.stream` in code, when `size` is given the total number of bytes (`Content-Length`), it becomes `bytesTotal` in AS3 (when omitted, `bytesTotal` is 0 until the whole file has arrived).
 The `Movie` is returned when the first frame has arrived; after that, each call to `advance()` adds what has arrived.
 

@@ -15,7 +15,9 @@
 //   「// frames: N」という行があれば、メインタイムラインを N フレームにする（省略すると 1）。
 //   「// size: 560x460」は、ステージの大きさ（px。省略すると 240x160）。
 //   「// document: 名前」は、文書クラスの名前（省略すると Main）。ほかのムービーに読み込まれるムービーで、名前を分けるのに使う。
-//   「// sprite: クラス名 frames=N」は、そのクラスに結び付いたスプライト（40×40 px の四角形を持つ、N フレームのクリップ）を作る。
+//   「// sprite: クラス名 frames=N defined=F」は、そのクラスに結び付いたスプライト（40×40 px の四角形を持つ、N フレームのクリップ）を作る。
+//    defined があれば、クラスへの結び付け（SymbolClass）を、メインタイムラインの F フレーム目に置く。
+//   「// code: 名前 frame=F」は、作ってある test/fixtures/as3-名前.swf のコード（DoABC）を、メインタイムラインの F フレーム目に加える。
 //   「// place: クラス名 in=置き先のクラス名 frame=F name=名前 x=X y=Y until=G」は、そのスプライトを置き先（省略すると
 //    メインタイムライン）の F フレーム目に置き、G フレーム目で取り除く（どれも省略可）。置き先は、置くものより後に書く。
 //    クラス名を Square にすると、スプライトではなく四角形の図形そのものを置く。
@@ -106,6 +108,19 @@ function baseABC(extras, doc = 'Main') {
   ];
 }
 
+// 無圧縮の SWF の、ルートのタグの位置 { code, offset, end }。
+function parseTags(bytes) {
+  const tags = [];
+  for (let at = 8 + Math.ceil((5 + (bytes[8] >> 3) * 4) / 8) + 4; at < bytes.length;) {
+    const head = bytes.readUInt16LE(at);
+    const long = (head & 0x3f) === 0x3f;
+    const end = at + (long ? 6 + bytes.readUInt32LE(at + 2) : 2 + (head & 0x3f));
+    tags.push({ code: head >> 6, offset: at, end });
+    at = end;
+  }
+  return { bytes, tags };
+}
+
 function build(name) {
   const source = readFileSync(join(srcDir, `${name}.as`), 'utf8');
   const lines = source.split('\n');
@@ -125,7 +140,7 @@ function build(name) {
   const stageSize = /^\/\/ size: (\d+)x(\d+)/m.exec(source);
   const doc = /^\/\/ document: (\w+)/m.exec(source)?.[1] ?? 'Main'; // 文書クラスの名前（読み込まれる側のムービーで、読み込む側の Main と分けるため）
   // スプライトと、その配置。キャラクタ ID は 1 が四角形、2 以降がスプライト。深度は 1 が四角形、2 以降が置いた順。
-  const sprites = [...source.matchAll(/^\/\/ sprite: (\w+)(?: frames=(\d+))?/gm)].map((m, i) => ({ cls: m[1], frames: Number(m[2] ?? 1), id: i + 2 }));
+  const sprites = [...source.matchAll(/^\/\/ sprite: (\w+)(?: frames=(\d+))?(?: defined=(\d+))?/gm)].map((m, i) => ({ cls: m[1], frames: Number(m[2] ?? 1), defined: Number(m[3] ?? 0), id: i + 2 }));
   const places = [...source.matchAll(/^\/\/ place: (\w+)(.*)$/gm)].map((m) => ({ cls: m[1], ...Object.fromEntries(m[2].trim().split(/\s+/).filter(Boolean).map((kv) => kv.split('='))) }));
   // テキストフィールド (DefineEditText)。キャラクタ ID は 100 以降、深度は 50 以降。
   const fields = [...source.matchAll(/^\/\/ field: (.*)$/gm)].map((m, i) => ({ id: 100 + i, depth: 50 + i, ...Object.fromEntries(m[1].trim().split(/\s+/).map((kv) => kv.split('='))) }));
@@ -149,11 +164,13 @@ function build(name) {
     const scenes = sceneLines.length ? sceneLines : [[0, 'Scene 1']];
     return tag(86, [u30(scenes.length), ...scenes.flatMap(([at, s]) => [...u30(at), ...utf8(s), 0]), u30(labelLines.length), ...labelLines.flatMap(([at, s]) => [...u30(at), ...utf8(s), 0])].flat());
   };
+  const symbolClass = (list) => tag(76, [...u16(list.length), ...list.flatMap((symbol) => [...u16(symbol.id), ...utf8(symbol.cls), 0])]);
   const timeline = (owner, count, shape) => {
     const mine = places.filter((p) => (p.in ?? doc) === owner);
     const tags = [];
     if (owner === doc && stream) tags.push(SoundStreamHead(1, 5512, STREAM_TONE_SAMPLES));
     for (let f = 1; f <= count; f++) {
+      if (owner === doc) for (const sprite of sprites) if (sprite.defined === f) tags.push(symbolClass([sprite]));
       if (owner === doc && stream && f >= stream[0] && f <= stream[1]) tags.push(streamToneBlock(f));
       if (f === 1 && shape) tags.push(PlaceObject2({ depth: 1, id: 1 }));
       if (f === 1 && owner === doc) for (const field of fields) tags.push(PlaceObject2({ depth: field.depth, id: field.id, name: field.name, matrix: { tx: Number(field.x ?? 0) * 20, ty: Number(field.y ?? 0) * 20 } }));
@@ -223,7 +240,7 @@ ${members}
       ...(sceneLines.length || labelLines.length ? [sceneTag()] : []),
       ...binaries.map((binary) => tag(87, [...u16(binary.id), ...u32(0), ...utf8(binary.text)])),
       tag(82, [...u32(1), ...utf8('frame1'), 0, ...abc], true), // DoABC（遅延初期化）
-      tag(76, [...u16(sprites.length + sounds.length + binaries.length + 1), ...[...sprites, ...sounds, ...binaries].flatMap((symbol) => [...u16(symbol.id), ...utf8(symbol.cls), 0]), ...u16(0), ...utf8(doc), 0]), // SymbolClass: スプライト、サウンド、バイナリデータ、メインタイムライン
+      symbolClass([...sprites.filter((sprite) => !sprite.defined), ...sounds, ...binaries, { id: 0, cls: doc }]), // SymbolClass: スプライト、サウンド、バイナリデータ、メインタイムライン
       ...timeline(doc, frames, false), End(),
     ],
   }));
@@ -245,6 +262,21 @@ ${members}
     if (/SEVERE|Exception|error/i.test(log)) throw new Error(`${name}: FFDec の出力に誤りがある (${unit.name}):\n${log}`);
     from = to;
   });
+  // ほかの SWF のコードは、FFDec がクラスを探し間違えないように、取り込みが済んでから加える。
+  const added = [...source.matchAll(/^\/\/ code: (\w+) frame=(\d+)/gm)];
+  if (added.length) {
+    const bytes = readFileSync(out);
+    const { tags } = parseTags(bytes);
+    const shows = tags.filter((t) => t.code === 1);
+    for (const [, from, frame] of added.reverse()) {
+      const code = parseTags(readFileSync(join(outDir, `as3-${from}.swf`)));
+      const abc = code.tags.find((t) => t.code === 82);
+      const at = shows[Number(frame) - 1].offset;
+      const joined = Buffer.concat([readFileSync(out).subarray(0, at), code.bytes.subarray(abc.offset, abc.end), readFileSync(out).subarray(at)]);
+      joined.writeUInt32LE(joined.length, 4);
+      writeFileSync(out, joined);
+    }
+  }
   console.log(out.slice(outDir.length + 1));
 }
 

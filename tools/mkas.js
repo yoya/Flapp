@@ -13,6 +13,7 @@
 //     // sprite: 1 frames 2 name mc depth 1  スプライト 1 を 2 フレームで定義し、ルートの 1 フレーム目に名前 mc・深度 1 で置く
 //     //         ... in 2                    ルートではなくスプライト 2 の中に置く
 //     //         ... export sym              attachMovie 用の書き出し名を付ける（この場合は置かない）
+//     //         ... defined 3               定義と書き出し名を、ルートの 3 フレーム目に置く（省略すると先頭）
 //     //         ... square 40               中身として 40px の正方形を持たせる
 //     //         ... at 20,30                置く位置（px）
 //     // sound: 9 export beep seconds 0.3    サウンド 9（小さな音量の 440 Hz、22050 Hz の PCM）を定義し、attachSound 用の名前を付ける
@@ -79,7 +80,7 @@ function build(name) {
       const opt = (key) => m[2].match(new RegExp(` ${key} (\\S+)`))?.[1];
       sprites.set(Number(m[1]), {
         frames: Number(opt('frames') ?? 1), name: opt('name'), depth: Number(opt('depth') ?? m[1]),
-        parent: opt('in') ? Number(opt('in')) : 0, exportName: opt('export'), squareSize: opt('square') ? Number(opt('square')) : 0,
+        parent: opt('in') ? Number(opt('in')) : 0, exportName: opt('export'), defined: Number(opt('defined') ?? 0), squareSize: opt('square') ? Number(opt('square')) : 0,
         at: (opt('at') ?? '0,0').split(',').map(Number),
       });
     }
@@ -134,11 +135,13 @@ function build(name) {
   // 子として置かれるスプライトは、親より先に定義する。
   const level = (id) => (sprites.get(id)?.parent ? 1 + level(sprites.get(id).parent) : 0);
   const order = [...sprites.keys()].sort((a, b) => level(b) - level(a) || a - b);
+  const later = new Map(); // ルートのフレーム番号 → そこに置く定義
   for (const id of order) {
     const s = sprites.get(id);
+    const into = s.defined ? later.get(s.defined) ?? later.set(s.defined, []).get(s.defined) : tags;
     const content = [];
     if (s.squareSize) {
-      tags.push(square(1000 + id, s.squareSize * 20, [0, 0, 255]));
+      into.push(square(1000 + id, s.squareSize * 20, [0, 0, 255]));
       content.push(PlaceObject2({ depth: 1, id: 1000 + id }));
     }
     const frames = [];
@@ -146,14 +149,14 @@ function build(name) {
       const label = spriteLabels.has(`${id}:${n}`) ? [tag(43, cstr(spriteLabels.get(`${id}:${n}`)))] : [];
       frames.push(...frame(`${spriteFolder(id)}/`, n, [...label, ...(n === 1 ? [...content, ...childrenOf(id)] : [])]));
     }
-    tags.push(DefineSprite(id, s.frames, [...frames, End()]));
-    if (s.exportName) tags.push(tag(56, [...u16(1), ...u16(id), ...cstr(s.exportName)])); // ExportAssets
+    into.push(DefineSprite(id, s.frames, [...frames, End()]));
+    if (s.exportName) into.push(tag(56, [...u16(1), ...u16(id), ...cstr(s.exportName)])); // ExportAssets
   }
   for (let n = 1; n <= rootFrames; n++) {
     const label = labels.has(n) ? [tag(43, cstr(labels.get(n)))] : []; // FrameLabel
     const placed = n === 1 ? videos.map((v) => PlaceObject2({ depth: v.depth, id: v.id, name: v.name, matrix: { tx: v.at[0] * 20, ty: v.at[1] * 20 } })) : [];
     if (stream && n >= stream[0] && n <= stream[1]) tags.push(streamToneBlock(n));
-    tags.push(...frame('', n, [...label, ...(n === 1 ? childrenOf(0) : []), ...placed]));
+    tags.push(...later.get(n) ?? [], ...frame('', n, [...label, ...(n === 1 ? childrenOf(0) : []), ...placed]));
   }
   tags.push(End());
 

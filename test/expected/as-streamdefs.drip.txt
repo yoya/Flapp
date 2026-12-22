@@ -1,0 +1,12 @@
+script 1 cur=1 sym=false
+enterFrame cur=1 sym=false
+enterFrame cur=2 sym=false
+script 2 cur=2 sym=false
+after goto cur=2 sym=false
+enterFrame cur=3 sym=true
+enterFrame cur=4 sym=true
+script 5 cur=5 sym=true
+enterFrame cur=5 sym=true
+back cur=2 sym=true
+script 2 cur=2 sym=true
+enterFrame cur=2 sym=true

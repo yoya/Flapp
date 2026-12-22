@@ -310,7 +310,6 @@ export class Movie {
       for (const w of warnings) this.warn(w);
       this.#rootState.prepared = prepared;
       this.#readTimeline(this.#rootState, tags, null, this.library);
-      if (this.#linked && tags.some((t) => t.code === 76)) this.#linkSymbols();
       if (end) this.#endLoading(end);
     }
     this.root.resumeGoto();
@@ -373,7 +372,7 @@ export class Movie {
     this.exports = new Map(); // 書き出し名（リンケージ ID）→ キャラクタ ID
     // このムービー自身の SWF の定義。loadMovie などで読み込んだ SWF は、それぞれ別のライブラリを持つ（loadLibrary）。
     // クリップは、自分の属するライブラリからキャラクタを引く（MovieClip.library）。
-    this.library = { dictionary: this.dictionary, exports: this.exports, version: swf.version, legacy: this.legacy, jpegTables: undefined, pending: [], main: true };
+    this.library = { dictionary: this.dictionary, exports: this.exports, version: swf.version, legacy: this.legacy, jpegTables: undefined, pending: [], linkedIds: new Set(), main: true };
     this.maxInstances = maxInstances;
     this.instances = 0;
     this.mouse = { x: 0, y: 0 }; // ステージ座標（twips）
@@ -438,6 +437,7 @@ export class Movie {
   }
 
   #createRoot() {
+    this.enterDefinitions(this.rootTimeline, 1); // ルートを作るのに、1 フレーム目の文書クラスが要る
     this.root = new MovieClip(this, { type: 'sprite', id: 0, order: Infinity, timeline: this.rootTimeline }, 0, PLACE_DEFAULTS, 0, null);
     // AS1 / AS2 のレベル（_level0 がルート。loadMovieNum などで、上に重ねて別のムービーを読み込める）。番号 → ルートのクリップ
     this.levels = new Map([[0, this.root]]);
@@ -532,7 +532,7 @@ export class Movie {
     const attributes = swf.tags.find((t) => t.code === 69);
     const legacy = swf.version < 6 ? new LegacyText(this.encoding) : null;
     const library = {
-      dictionary: new Map(), exports: new Map(), symbolClasses: new Map(), version: swf.version, legacy, jpegTables: undefined, pending: [], main: false, frameRate: swf.frameRate,
+      dictionary: new Map(), exports: new Map(), symbolClasses: new Map(), version: swf.version, legacy, jpegTables: undefined, pending: [], linkedIds: new Set(), main: false, frameRate: swf.frameRate,
       isAS3: !!attributes && attributes.length >= 1 && (attributes.body[0] & 0x08) !== 0, frameSize: swf.frameSize, fileLength: swf.fileLength,
     };
     for (const w of swf.warnings) this.warn(`loaded movie: ${w}`);
@@ -549,7 +549,8 @@ export class Movie {
       for (const v of Array.isArray(value) ? value : Object.values(value)) if (v && typeof v === 'object' && v.type !== 'sprite') bind(v, depth + 1);
     };
     for (const def of library.dictionary.values()) if (def.type === 'shape' || def.type === 'morph') bind(def, 0);
-    return { character: { type: 'sprite', id: 0, order: Infinity, timeline, library }, library, size: swf.fileLength };
+    library.root = { type: 'sprite', id: 0, order: Infinity, timeline, library };
+    return { character: library.root, library, size: swf.fileLength };
   }
 
   /**
@@ -582,30 +583,22 @@ export class Movie {
     return [...this.levels].sort((a, b) => b[0] - a[0]).map(([, clip]) => clip);
   }
 
-  #linked = null; // AS3: クラス名（"pkg::Name"）→ 結び付けられたキャラクタ
+  #linked = new Map(); // AS3: クラス名（"pkg::Name"）→ 結び付けられたキャラクタ
 
   /** AS3: クラス名（"pkg::Name"）に SymbolClass で結び付けられたキャラクタ。無ければ undefined。 */
   linkedCharacter(name) {
-    if (!this.#linked) {
-      this.#linked = new Map();
-      this.#linkSymbols();
-    }
     return this.#linked.get(name);
   }
 
-  #linkSymbols() {
-    for (const [id, cls] of this.symbolClasses) if (id !== 0) this.#linked.set(cls.replace(/\.(?=[^.]*$)/, '::'), this.dictionary.get(id));
-  }
-
-  /**
-   * AS3: 読み込んだ SWF の SymbolClass を、クラス名の表に足す。同じ名前がすでにあれば、先にあった方を残す
-   * （読み込んだ SWF は、読み込んだ側の子のアプリケーションドメインに入り、親の定義が優先される）。root はルートのキャラクタ（ID 0）。
-   */
-  addLinked(library, root) {
-    this.linkedCharacter('');
-    for (const [id, cls] of library.symbolClasses) {
-      const key = cls.replace(/\.(?=[^.]*$)/, '::');
-      if (!this.#linked.has(key)) this.#linked.set(key, id === 0 ? root : library.dictionary.get(id));
+  // AS3: SymbolClass の 1 項目。読み込んだ SWF のものは、同じ名前がすでにあれば、先にあった方を残す（読み込んだ SWF は、読み込んだ側の
+  // 子のアプリケーションドメインに入り、親の定義が優先される）。ID 0 は、その SWF のルート（文書クラス）。
+  #linkSymbol(lib, id, cls) {
+    lib.symbolClasses.set(id, cls);
+    const key = cls.replace(/\.(?=[^.]*$)/, '::');
+    if (lib.main) {
+      if (id !== 0) this.#linked.set(key, lib.dictionary.get(id));
+    } else if (!this.#linked.has(key)) {
+      this.#linked.set(key, id === 0 ? lib.root : lib.dictionary.get(id));
     }
   }
 
@@ -1408,6 +1401,15 @@ export class Movie {
     return this.#closeTimeline(state);
   }
 
+  /** タイムライン frames の n フレーム目に初めて入ったときに、そのフレームの定義を有効にする。フレームの中身を置くより前に呼ぶ。 */
+  enterDefinitions(frames, n) {
+    frames.entered = Math.max(frames.entered ?? 0, n);
+    const runs = frames.late.get(n);
+    if (!runs) return;
+    frames.late.delete(n);
+    this.#guard(() => { for (const run of runs) run(); });
+  }
+
   #openTimeline() {
     return {
       frames: Object.assign([], { labels: new Map() }), // labels: フレームラベル → フレーム番号
@@ -1415,12 +1417,21 @@ export class Movie {
       streamHead: null, // このタイムラインのストリーム音の形式
       streamBlocks: [],
       prepared: null, // 受け取りながら再生するとき、先に用意した定義（#prepare）
+      // スクリプトから見える定義（書き出し名、AS3 のコードとクラスの結び付け）。再生ヘッドがそのフレームに初めて入ったときに有効になる
+      // （enterDefinitions。実機で確認）。{ フレーム番号 → run の並び }
+      late: new Map(),
     };
   }
 
   // タグ列の続きを読む。受け取りながら再生するときは、ルートについて何度も呼ばれる。
   #readTimeline(state, tags, sprite, lib) {
     const { frames, streamBlocks, prepared } = state;
+    if (!sprite) frames.late = state.late;
+    const onEnter = (run) => {
+      const n = frames.length + 1;
+      if (state.late.has(n)) state.late.get(n).push(run);
+      else state.late.set(n, [run]);
+    };
     for (const tag of tags) {
       try {
         if (tag.code === 1) {
@@ -1458,7 +1469,9 @@ export class Movie {
           const r = new Reader(tag.body, lib.legacy !== null);
           for (let n = r.u16(); n > 0; n--) {
             const id = r.u16();
-            lib.exports.set(r.string(), id);
+            const name = r.string();
+            lib.linkedIds.add(id);
+            onEnter(() => lib.exports.set(name, id));
           }
         } else if (tag.code === 57 || tag.code === 71) {
           // ImportAssets / ImportAssets2: 別の SWF（url）が書き出した記号を、この SWF の ID として使う。読み込みは importAssets。
@@ -1477,12 +1490,14 @@ export class Movie {
             if (at <= 0) throw new SWFError('DoABC has no name');
           }
           const lazy = tag.code === 82 && (tag.body[0] & 1) !== 0;
-          this.#loadABC(tag.body.subarray(at), lazy);
+          onEnter(() => this.#loadABC(tag.body.subarray(at), lazy));
         } else if (tag.code === 76 && this.avm2 && lib.isAS3) {
           const r = new Reader(tag.body);
           for (let n = r.u16(); n > 0; n--) {
             const id = r.u16();
-            lib.symbolClasses.set(id, r.string());
+            const name = r.string();
+            lib.linkedIds.add(id);
+            onEnter(() => this.#linkSymbol(lib, id, name));
           }
         } else if (tag.code === 14) {
           const sound = parseDefineSound(tag);
@@ -1564,7 +1579,14 @@ export class Movie {
     if (frames.partial && streamBlocks.length) frames.stream = growStream(frames.stream, state.streamHead, streamBlocks);
   }
 
-  #closeTimeline({ frames, streamHead, streamBlocks }) {
+  #closeTimeline({ frames, streamHead, streamBlocks, late }) {
+    // 最後の ShowFrame より後ろの定義は、最後のフレームに入れる（フレームが無ければ、1 フレーム目のものとする）。
+    const rest = late.get(frames.length + 1);
+    if (rest && frames.length) {
+      late.delete(frames.length + 1);
+      if (frames.entered >= frames.length) for (const run of rest) run();
+      else late.set(frames.length, [...late.get(frames.length) ?? [], ...rest]);
+    }
     if (streamHead && streamBlocks.length) frames.stream = Object.assign(frames.stream ?? {}, buildStream(streamHead, streamBlocks));
     return frames;
   }
@@ -1607,7 +1629,9 @@ export class Movie {
       if (!bytes || bytes.length > MAX_LOADED_BYTES) { this.warn(`ImportAssets ${url}: the shared library cannot be loaded`); continue; }
       let other;
       try {
-        other = (await this.loadLibrary(bytes, depth)).library;
+        const { character, library } = await this.loadLibrary(bytes, depth);
+        for (const n of [...character.timeline.late.keys()]) this.enterDefinitions(character.timeline, n); // 再生しないので、全部を使えるようにする
+        other = library;
       } catch (e) {
         if (e.name !== 'SWFError') throw e;
         this.warn(`ImportAssets ${url}: ${e.message}`);
@@ -1626,7 +1650,7 @@ export class Movie {
     for (const { def, tag } of lib.pending) {
       await this.#decodeBitmap(def, tag, lib.jpegTables);
       // AS3 のクラスに結び付いたものと、書き出し名の付いたもの（AS2 の BitmapData.loadBitmap）は、BitmapData として画素を読まれる。
-      if (lib.symbolClasses?.has(def.id) || [...lib.exports.values()].includes(def.id)) await this.#pixelsOf(def);
+      if (lib.linkedIds.has(def.id)) await this.#pixelsOf(def);
     }
     lib.pending = [];
   }
@@ -2830,6 +2854,7 @@ export class MovieClip extends DisplayObject {
 
   #runFrame(n, withActions) {
     this.currentFrame = n;
+    if (this.frames.late) this.movie.enterDefinitions(this.frames, n);
     if (withActions) this.scriptPending = true; // AS3: このフレームのスクリプト (addFrameScript) を実行する
     for (const op of this.frames[n - 1]) {
       if (op.op === 'action') {

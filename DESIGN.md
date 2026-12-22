@@ -45,6 +45,9 @@ SWF は、`trust` が未設定または 0 のとき（既定）、信用でき�
   再開します。ためる秒数は、スクリプトの `_soundbuftime`（AS3 は `SoundMixer.bufferTime`）で変えられます。
 - スクリプトが読み込む SWF（`loadMovie`、`Loader`）は、これまでどおり、全部届いてから表示します。
 
+ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の書き出し名は、それが入っているフレームに再生ヘッドが初めて入ったときに使えるようになります。
+全部届いている SWF でも同じです（実機と同じ）。
+
 コードから使う `Movie.stream` では、`size` に全体のバイト数（`Content-Length`）を渡すと、AS3 の `bytesTotal` になります（省略すると、全部届くまで 0）。
 最初のフレームが届くと `Movie` が返り、残りは、`advance()` を呼ぶたびに、届いた分を足します。
 

@@ -309,7 +309,7 @@ export function installNet(vm, movie) {
         // ルートは、文書クラス（無ければ MovieClip）のオブジェクトとして作る。AS1 / AS2 の SWF は、スクリプトを動かさずに表示だけする。
         let klass = c.MovieClip;
         if (lib.isAS3) {
-          movie.addLinked(lib, content.character);
+          movie.enterDefinitions(content.character.timeline, 1); // 文書クラスが要る
           const name = lib.symbolClasses.get(0);
           klass = (name && vm.classByName(name)) || c.MovieClip;
         } else if (!warnedAVM1) {
