@@ -5,8 +5,10 @@
 <title>Flapp</title>
 <style>
   body { font: 14px/1.5 sans-serif; margin: 16px; }
-  input, select, ::file-selector-button { font: inherit; }
-  canvas { display: block; margin: 12px 0; border: 1px solid #888; max-width: 100%; height: auto; touch-action: none; box-sizing: border-box; }
+  input, select, button, ::file-selector-button { font: inherit; }
+  flapp-player { margin: 12px 0; border: 1px solid #888; box-sizing: border-box; }
+  canvas { margin: 12px 0; border: 1px solid #888; max-width: 100%; height: auto; box-sizing: border-box; }
+  canvas:fullscreen { border: 0; background: #000; object-fit: contain; }
   #info, #warnings, #traces { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
   #warnings { color: #a40; }
   #traces { max-height: 240px; overflow: auto; border: 1px solid #ccc; padding: 4px 8px; margin-top: 8px; }
@@ -33,34 +35,37 @@
   </label>
   <label><input type="checkbox" id="trust"> この SWF を信用する（スクリプトによるページの移動と、http / https の読み込みを許す）</label>
 </p>
-<canvas id="stage" width="0" height="0"></canvas>
+<p>
+  <button type="button" id="full" disabled>全画面</button>
+  <label>合わせ方:
+    <select id="fit">
+      <option value="contain">全体を収める</option>
+      <option value="cover">余白なし（はみ出しは切る）</option>
+      <option value="fill">引き伸ばす（縦横の比を無視）</option>
+      <option value="">SWF に任せる</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="allow-full"> SWF のスクリプトによる全画面を許す</label>
+</p>
+<flapp-player id="player" style="display: none"></flapp-player>
+<canvas id="flv" style="display: none"></canvas>
 <div id="info"></div>
 <div id="warnings"></div>
 <div id="traces"></div>
 <script type="module">
-  import { Movie } from '../src/player/movie.js';
-  import { CanvasRenderer, decodeImage } from '../src/render/canvas.js';
-  import { WebAudioOutput } from '../src/audio/webaudio.js';
   import { SoundMixer } from '../src/player/sound.js';
   import { FlvPlayback, vp6Source } from '../src/player/video.js';
   import { parseFLV } from '../src/video/flv.js';
   import { WebCodecsVideo } from '../src/video/webcodecs.js';
-  import { attachInput, loadVP6, trustedHttp, trustedStorage } from './flapp.js'; // 信用する SWF の通信と保存（埋め込み用の <flapp-player> と共通）
+  import { audioOutput, loadVP6 } from './flapp.js'; // SWF は、埋め込み用の <flapp-player> で再生する
 
-  const canvas = document.getElementById('stage');
-  const renderer = new CanvasRenderer(canvas);
+  const player = document.getElementById('player');
+  const canvas = document.getElementById('flv');
+  const info = document.getElementById('info');
+  const warnings = document.getElementById('warnings');
+  const traces = document.getElementById('traces');
   let timer = 0;
-  // 音の出力。ブラウザは利用者の操作があるまで音を出さないので、最初のクリックやキー操作で有効にする。
-  const audio = new WebAudioOutput();
-  window.flappAudio = audio; // 開発用（コンソールから audio.level() で音が出ているかを確かめられる）
-  // 有効になったら、流れている途中のストリーム音を次のフレームで鳴らし直させる。
-  for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) { // iOS は、指を離したときの操作でないと有効にできないことがある
-    window.addEventListener(type, () => {
-      if (audio.context.state === 'suspended') audio.resume().then(() => (current?.sounds ?? videoSounds)?.resync());
-    }, { capture: true });
-  }
-  let current = null; // 再生中のムービー
-  let loaded = null; // 再生中のファイル { bytes, label, base }（文字コードを変えたときに読み直す）
+  let label = ''; // 再生中のファイルの名前
 
   // SWF 5 以前の文字列は、ファイルを作った環境の文字コードで入っている（ファイルからは判別できない）。
   // 実機は OS の言語に合わせるので、ここではブラウザの言語から初期値を決める。?encoding= でも指定できる。
@@ -70,24 +75,43 @@
     ?? (language.startsWith('ja') ? 'shift_jis' : language.startsWith('ko') ? 'euc-kr'
       : /^zh-(tw|hk|hant)/.test(language) ? 'big5' : language.startsWith('zh') ? 'gbk' : 'windows-1252');
   if (!encoding.value) encoding.value = 'windows-1252'; // 一覧に無い指定
-  encoding.addEventListener('change', () => { if (loaded) play(loaded.bytes, loaded.label, loaded.base); });
   // SWF を信用するか。信用すると、getURL / navigateToURL でページを移動し（別のウィンドウの指定なら新しいタブを開く）、
   // LoadVars / XML / loadVariables / URLLoader の読み込みを fetch で行う（相手のサーバが CORS で許していれば、別のサーバからも読める）。
   // 既定は信用しない（要求は trace の欄に出すだけ）。?trust または ?trust=1 でも指定できる（未設定と ?trust=0 は信用しない）。切り替えると、ムービーを最初から読み直す。
   const trust = document.getElementById('trust');
   const query = new URLSearchParams(location.search);
   trust.checked = query.has('trust') && query.get('trust') !== '0';
-  trust.addEventListener('change', () => { if (loaded) play(loaded.bytes, loaded.label, loaded.base); });
+  // 文字コードと信用は、変えると、<flapp-player> がムービーを最初から読み直す。
+  const apply = () => {
+    clear();
+    player.setAttribute('encoding', encoding.value);
+    player.toggleAttribute('trust', trust.checked);
+  };
+  // 全画面: 合わせ方は、全画面の中のボタンでも変えられる（出たときに、一覧へ反映する）。
+  const fit = document.getElementById('fit');
+  const allowFull = document.getElementById('allow-full');
+  const full = document.getElementById('full');
+  const applyFit = () => { if (fit.value) player.setAttribute('fullscreen-fit', fit.value); else player.removeAttribute('fullscreen-fit'); };
+  fit.addEventListener('change', applyFit);
+  player.addEventListener('fullscreen', () => { fit.value = player.getAttribute('fullscreen-fit') ?? ''; });
+  allowFull.addEventListener('change', () => player.toggleAttribute('allow-fullscreen', allowFull.checked));
+  full.addEventListener('click', () => {
+    if (player.movie) player.enterFullscreen();
+    else canvas.requestFullscreen?.().catch((e) => { warnings.textContent += `${e.message}\n`; }); // FLV
+  });
 
-  let redraw = () => {}; // 再生中のムービーを描き直す
   // URL に ?matchPlayer を付けると、実機が映さないもの（インターレースの VP6）を、実機と同じに映さない。
-  const matchPlayer = new URLSearchParams(location.search).has('matchPlayer');
+  const matchPlayer = query.has('matchPlayer');
+  player.toggleAttribute('match-player', matchPlayer);
   let stopVideo = () => {}; // 再生中の FLV を止める
   let videoSounds = null; // 再生中の FLV の音
+  const audio = audioOutput();
+  window.flappAudio = audio; // 開発用（コンソールから audio.level() で音が出ているかを確かめられる）
+  audio.context.addEventListener('statechange', () => { if (audio.context.state === 'running') videoSounds?.resync(); }); // 音が有効になったら、FLV の音を鳴らし直す
   const video = WebCodecsVideo.supported ? new WebCodecsVideo() : undefined; // H.264 は、ブラウザのデコーダで復号する
 
   // FLV ファイルを、そのまま再生する。
-  function playFLV(bytes, label, info, warnings) {
+  function playFLV(bytes) {
     let flv;
     try {
       flv = parseFLV(new Uint8Array(bytes));
@@ -101,7 +125,9 @@
     host.sounds = videoSounds = new SoundMixer(host, audio);
     const playback = new FlvPlayback(host, flv);
     playback.play(0);
-    stopVideo = () => playback.close();
+    stopVideo = () => { playback.close(); videoSounds = null; };
+    canvas.style.display = 'block';
+    full.disabled = !canvas.requestFullscreen;
     const ctx = canvas.getContext('2d');
     timer = setInterval(() => {
       const image = playback.image();
@@ -117,106 +143,58 @@
     }, 1000 / 30);
   }
 
-  // マウスとキーの入力をムービーへ伝える（_xmouse / _ymouse、ボタン）。キー入力は、ステージをクリックして選んでいる間だけ受け取る。
-  const input = (handle) => (e) => {
-    if (!current) return;
-    handle(current, e);
-    canvas.style.cursor = current.avm && !current.avm.mouseVisible ? 'none' : current.hoverButton ? 'pointer' : '';
-    redraw();
+  // trace() の出力。画面に残すのは最後の 500 行まで。
+  let lines = [];
+  const trace = (text) => {
+    lines.push(text);
+    if (lines.length > 500) lines.shift();
+    traces.textContent = lines.join('\n');
+    traces.scrollTop = traces.scrollHeight;
   };
-  const moveTo = (movie, e) => {
-    const rect = canvas.getBoundingClientRect();
-    const k = (movie.frameSize.xmax - movie.frameSize.xmin) / canvas.clientWidth; // 画面の 1 px がステージの何 twips か（縮めて表示していても合う。枠線は除く）
-    movie.mouseMove(Math.round((e.clientX - rect.left - canvas.clientLeft) * k), Math.round((e.clientY - rect.top - canvas.clientTop) * k));
-  };
-  canvas.tabIndex = 0;
-  canvas.addEventListener('pointermove', input((movie, e) => { if (e.isPrimary) moveTo(movie, e); }));
-  canvas.addEventListener('pointerleave', input((movie, e) => { if (e.isPrimary) movie.mouseLeave(); }));
-  canvas.addEventListener('pointerdown', input((movie, e) => {
-    if (!e.isPrimary) return;
-    try { canvas.setPointerCapture(e.pointerId); } catch { /* 捕まえられないポインタ（合成のイベントなど）は、捕まえずに続ける */ } // 押したままなら、ステージの外へ出ても動きを伝える
-    moveTo(movie, e);
-    movie.mouseDown();
-  }));
-  const release = input((movie, e) => { if (e.isPrimary) movie.mouseUp(); });
-  window.addEventListener('pointerup', release);
-  window.addEventListener('pointercancel', release);
-  // キーは仮想キーコード（Key.getCode() の値）と文字コード（Key.getAscii() の値）で渡す。
-  let lastInput = -Infinity; // 最後の利用者の操作の時刻（信用する SWF が、このページを移動させてよいか）
-  for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => { lastInput = performance.now(); }, { capture: true });
-  attachInput(canvas, () => current, () => { canvas.style.cursor = current.avm && !current.avm.mouseVisible ? 'none' : current.hoverButton ? 'pointer' : ''; redraw(); });
+  function clear() {
+    lines = [];
+    traces.textContent = '';
+    warnings.textContent = '';
+  }
+  player.addEventListener('trace', (e) => trace(e.detail));
+  player.addEventListener('warning', (e) => { warnings.textContent += `${e.detail}\n`; });
+  player.addEventListener('error', (e) => { info.textContent = `${label}: ${e.detail}`; });
+  player.addEventListener('loaded', () => {
+    const { movie } = player;
+    player.style.display = '';
+    full.disabled = false;
+    clearInterval(timer);
+    let shown = 0;
+    const show = () => {
+      if (player.movie !== movie) return;
+      info.textContent = `${label}: SWF ${movie.version}, ${movie.frameRate} fps, frame ${movie.root.currentFrame} / ${movie.root.totalFrames}`;
+      // 信用しているときに、スクリプトが要求した URL（信用していなければ、trace のイベントで届く）
+      for (; trust.checked && shown < movie.requests.length; shown++) {
+        const { kind, url, target, method } = movie.requests[shown];
+        trace(`[${kind}${method ? ` ${method}` : ''}] ${url}${target ? ` → ${target}` : ''}`);
+      }
+    };
+    show();
+    timer = setInterval(show, 100);
+  });
+  applyFit();
+  apply();
+  for (const el of [encoding, trust]) el.addEventListener('change', apply);
 
-  // base は、?swf= で読んだときの SWF の URL。信用しないときは、そのときだけ、NetStream.play が求めたファイルを同じサーバの中から渡す。
-  // 信用するときは、ページの移動や読み込みと同じく、http / https の URL から取る（trustedHttp）。
-  async function play(bytes, label, base) {
-    current?.saveSharedObjects(); // 替える前のムービーの SharedObject を保存する（信用していなければ、何もしない）
-    current?.stopLoading();
+  // base は、?swf= やサンプルから読んだときの SWF の URL。
+  function play(bytes, name, base) {
     clearInterval(timer);
     stopVideo();
     stopVideo = () => {};
-    const info = document.getElementById('info');
-    const warnings = document.getElementById('warnings');
-    warnings.textContent = '';
-    if (String.fromCharCode(...new Uint8Array(bytes, 0, Math.min(3, bytes.byteLength))) === 'FLV') {
-      current?.sounds.stop();
-      current = null;
-      document.getElementById('traces').textContent = '';
-      playFLV(bytes, label, info, warnings);
-      return;
-    }
-    // trace() の出力。画面に残すのは最後の 500 行まで。
-    const traces = document.getElementById('traces');
-    traces.textContent = '';
-    const lines = [];
-    const trace = (text) => {
-      lines.push(text);
-      if (lines.length > 500) lines.shift();
-      traces.textContent = lines.join('\n');
-      traces.scrollTop = traces.scrollHeight;
-    };
-    // スクリプトが要求した URL は、trace の欄へ表示する。信用していなければ、開きも読みもしない
-    // （NetStream.play のファイルだけは、?swf= で読んだときに同じサーバから渡す）。
-    const onRequest = ({ kind, url, target, method }) => trace(`[${kind}${method ? ' ' + method : ''}] ${url}${target ? ' → ' + target : ''}`
-      + (trust.checked ? '' : kind === 'play' ? (base ? '（同じサーバから読みます）' : '（読みません）') : '（信用していないので、開きも読みもしません）'));
-    const http = trust.checked ? trustedHttp(base, trace, { lastInput: () => lastInput }) : null; // このページの移動は、操作の直後だけ
-    const network = http?.network;
-    const media = http ? http.media : base && (async (url) => {
-      const target = new URL(url, new URL(base, location.href));
-      if (target.origin !== location.origin) return null;
-      const res = await fetch(target);
-      return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
-    });
-    let movie;
-    try {
-      current?.sounds.stop(); // 前のムービーの音を止める
-      movie = await Movie.load(bytes, { trace, onRequest, audio, video, vp6: loadVP6, media, network, storage: trust.checked ? trustedStorage(label) : undefined, matchPlayer, rasterize: renderer.rasterizer(), decodeImage, encoding: encoding.value, language: navigator.language.slice(0, 2) });
-    } catch (e) {
-      info.textContent = `${label}: ${e.message}`;
-      return;
-    }
-    await renderer.prepare(movie);
-    current = movie;
-    loaded = { bytes, label, base };
-    const scale = window.devicePixelRatio || 1;
-    const draw = () => {
-      renderer.render(movie, scale);
-      canvas.style.width = `${canvas.width / scale}px`; // 高さは CSS（height: auto）が、縦横の比で決める
-      info.textContent = `${label}: SWF ${movie.version}, ${movie.frameRate} fps, ` +
-        `frame ${movie.root.currentFrame} / ${movie.root.totalFrames}`;
-      warnings.textContent = movie.warnings.join('\n');
-    };
-    draw();
-    redraw = draw;
-    // フレームレート 0 は実質停止として扱う。
-    if (movie.frameRate > 0) {
-      timer = setInterval(() => {
-        movie.advance();
-        draw();
-      }, 1000 / movie.frameRate);
-    }
+    player.stop(); // 替える前のムービーの SharedObject を保存して、止める
+    player.style.display = canvas.style.display = 'none';
+    full.disabled = true;
+    clear();
+    label = name;
+    if (String.fromCharCode(...new Uint8Array(bytes, 0, Math.min(3, bytes.byteLength))) === 'FLV') playFLV(bytes);
+    else player.load(bytes, { label, base: base && new URL(base, location.href).href });
   }
 
-  addEventListener('pagehide', () => current?.saveSharedObjects()); // 実機も、閉じるときに保存する
   document.getElementById('file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (file) play(await file.arrayBuffer(), file.name);

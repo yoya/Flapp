@@ -67,6 +67,9 @@ The server exposes the repository root only to this machine (127.0.0.1).
 The output of `trace()`, the URLs the script requested, and warnings are shown below the stage. When "trust this SWF" is turned on (or `?trust` is added to the URL),
 the script can use the network and navigate the page. Do not turn this on for SWFs you do not trust.
 
+The "全画面" (full screen) button fills the screen. When the aspect ratios differ, choose the fit from the list or with the button shown in full screen (FLV files always show all of the picture).
+The SWF itself can go full screen only when "SWF のスクリプトによる全画面を許す" (allow full screen by the SWF's scripts) is turned on.
+
 It also works on iPhone and Android screens. A tap is a click, and moving a finger is a drag ([what is not possible, and where it was checked](DESIGN.en.md#behavior-on-smartphones)).
 
 ## Building a player with fewer features

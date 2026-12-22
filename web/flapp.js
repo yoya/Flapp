@@ -193,7 +193,7 @@ export function trustedHttp(base, trace, { networking = 'all', origins = null, c
 
 // 音の出力は、ページに 1 つ。ブラウザは利用者の操作があるまで音を出さないので、最初のクリックやキー操作で有効にする。
 let sharedAudio = null;
-const audioOutput = () => {
+export const audioOutput = () => {
   if (sharedAudio) return sharedAudio;
   sharedAudio = new WebAudioOutput();
   for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) { // iOS は、指を離したときの操作でないと有効にできないことがある
@@ -307,7 +307,7 @@ export class FlappPlayer extends HTMLElement {
     super();
     const root = this.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>:host { display: inline-block; line-height: 0; position: relative; max-width: 100%; } canvas { display: block; outline: none; max-width: 100%; height: auto; touch-action: none; }
-      :host(:fullscreen) { max-width: none; background: #000; }
+      :host(:fullscreen) { max-width: none; border: 0 !important; padding: 0 !important; background: #000; }
       :host([fills-window]) { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; overflow: hidden !important; z-index: 2147483647 !important; background: #000 !important; }
       button { display: none; position: absolute; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); min-width: 40px; height: 40px; padding: 0; border: 1px solid #fff; border-radius: 20px; background: rgba(0, 0, 0, .6); color: #fff; font: 20px/38px sans-serif; }
       :host([fills-window]) .close, .fit.shown { display: block; }
