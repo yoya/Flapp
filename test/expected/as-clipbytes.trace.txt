@@ -1,0 +1,8 @@
+root: 996 / 996 frames 1/1
+mc: 66 / 66 frames 3/3
+plain: 11 / 11 frames 1/1
+attached: 13 / 13 frames 2/2
+empty: 0 / 0 frames 1/1
+drawn: 0 / 0 frames 1/1
+duplicated: 66 / 66 frames 3/3
+empty with child: 0 / 0 frames 1/1

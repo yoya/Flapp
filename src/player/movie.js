@@ -1533,7 +1533,7 @@ export class Movie {
           const def = ready ?? bitmapOf(tag);
           if (this.#define(def, lib) && !ready) lib.pending.push({ def, tag });
         } else if (tag.code === 39 && tag.tags) {
-          const def = { type: 'sprite', id: tag.spriteId };
+          const def = { type: 'sprite', id: tag.spriteId, size: tag.length - 4 }; // size: 中のタグの大きさ（getBytesTotal）
           if (this.#define(def, lib)) def.timeline = this.#buildTimeline(tag.tags, def, lib);
         }
       } catch (e) {

@@ -291,9 +291,10 @@ export function installMovieClip(vm) {
     getDepth: (self) => self.clip.depth - DEPTH_OFFSET,
     getNextHighestDepth: (self) => Math.max(0, self.clip.highestDepth() - DEPTH_OFFSET + 1),
     getInstanceAtDepth: (self, [depth]) => self.clip.children.get(depthArg(depth))?.scriptObject?.(),
-    // 読み込んだクリップは、読み込んだファイルの大きさ（読み込みの途中は 0）。
-    getBytesLoaded: (self) => self.clip.loadInfo?.loaded ?? self.clip.movie.fileLength,
-    getBytesTotal: (self) => self.clip.loadInfo?.total ?? self.clip.movie.fileLength,
+    // 読み込んだクリップは、読み込んだファイルの大きさ（読み込みの途中は 0）。ルートは、ムービーの展開後の大きさ。
+    // ほかのクリップは、定義の中のタグの大きさで、スクリプトが作った空のクリップは 0（実機で確認）。
+    getBytesLoaded: (self) => self.clip.loadInfo?.loaded ?? (self.clip === self.clip.movie.root ? self.clip.movie.fileLength : self.clip.character.size ?? 0),
+    getBytesTotal: (self) => self.clip.loadInfo?.total ?? (self.clip === self.clip.movie.root ? self.clip.movie.fileLength : self.clip.character.size ?? 0),
     swapDepths: (self, [target]) => {
       const parent = self.clip.parent;
       if (!parent) return;
