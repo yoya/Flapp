@@ -1,0 +1,66 @@
+constructor 1 false
+new false
+new play false
+new stop false
+script 1 frame=1 false child=1 false
+new gotoAndPlay false
+new Child false
+new Child play true
+new Child gotoAndPlay 2 true
+one frame play false
+one frame gotoAndPlay false
+enterFrame 1 frame=2 false child=2 false
+enterFrame 2 frame=3 false child=1 false
+script 3 frame=3 false child=1 false
+enterFrame 3 frame=1 false child=2 false
+script 1 frame=1 false child=2 false
+enterFrame 4 frame=2 false child=1 false
+enterFrame 5 frame=3 false child=2 false
+child.play
+  after frame=3 false child=2 true
+script 3 frame=3 false child=2 true
+enterFrame 6 frame=1 false child=1 true
+stop
+  after frame=1 false child=1 true
+script 1 frame=1 false child=1 true
+enterFrame 7 frame=1 false child=2 true
+nextFrame
+  after frame=2 false child=2 true
+enterFrame 8 frame=2 false child=1 true
+play
+  after frame=2 true child=1 true
+enterFrame 9 frame=3 true child=2 true
+script 3 frame=3 true child=2 true
+enterFrame 10 frame=1 true child=1 true
+nextFrame
+  after frame=2 true child=1 true
+enterFrame 11 frame=2 true child=2 true
+prevFrame
+script 1 frame=1 true child=2 true
+  after frame=1 true child=2 true
+enterFrame 12 frame=1 true child=1 true
+gotoAndStop
+  after frame=1 true child=1 true
+enterFrame 13 frame=1 true child=2 true
+stop
+  after frame=1 false child=2 true
+enterFrame 14 frame=1 false child=1 true
+gotoAndStop
+script 3 frame=3 false child=1 true
+  after frame=3 false child=1 true
+enterFrame 15 frame=3 false child=2 true
+gotoAndPlay
+script 1 frame=1 true child=2 true
+  after frame=1 true child=2 true
+enterFrame 16 frame=2 true child=1 true
+enterFrame 17 frame=3 true child=2 true
+stop, gotoAndPlay same frame
+script 3 frame=3 true child=2 true
+  after frame=3 true child=2 true
+enterFrame 18 frame=1 true child=1 true
+child.stop
+  after frame=1 true child=1 false
+script 1 frame=1 true child=1 false
+enterFrame 19 frame=2 true child=1 false
+enterFrame 20 frame=3 true child=1 false
+script 3 frame=3 true child=1 false

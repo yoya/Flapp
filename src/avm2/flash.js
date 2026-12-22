@@ -895,8 +895,9 @@ export function installFlash(vm, movie, types) {
       currentLabels: (self) => { const scene = sceneAt(D(self)); return new ASArray(vm, scene.labels.map((l) => vm.construct(c.FrameLabel, [l.name, l.frame - scene.offset]))); },
       currentScene: (self) => sceneObject(sceneAt(D(self))),
       scenes: (self) => new ASArray(vm, scenesOf(D(self)).map(sceneObject)),
-      // isPlaying は、play / gotoAndPlay と再生ヘッドの自動的な進行で真になり、stop で偽になる。gotoAndStop では変わらない（実機で確認）。
-      isPlaying: (self) => D(self).isPlaying ?? false,
+      // isPlaying は、play / gotoAndPlay などを呼ぶと真になり、stop で偽になる。何も呼ばずに再生が進んでいる間は偽のままで、
+      // gotoAndStop・nextFrame・prevFrame では変わらない。1 フレームのクリップでは、いつも偽（実機で確認）。
+      isPlaying: (self) => D(self).isPlaying === true && D(self).frames.length > 1,
     },
     methods: {
       play: (self) => { D(self).playing = D(self).isPlaying = true; },

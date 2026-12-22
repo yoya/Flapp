@@ -2572,7 +2572,6 @@ export class MovieClip extends DisplayObject {
       return;
     }
     if (this.playing && this.frames.length > 1) {
-      this.isPlaying = true; // AS3 の isPlaying。最初は偽で、再生ヘッドが自分で進むと真になる
       if (this.currentFrame < this.frames.length) this.#runFrame(this.currentFrame + 1, true);
       else this.#rewind(1);
     }
