@@ -17,6 +17,7 @@
 //     //         ... at 20,30                置く位置（px）
 //     // sound: 9 export beep seconds 0.3    サウンド 9（小さな音量の 440 Hz、22050 Hz の PCM）を定義し、attachSound 用の名前を付ける
 //     // video: 20 name vid depth 5 size 64x48 at 10,10  ビデオ 20（中身の無い Video オブジェクト）を、ルートの 1 フレーム目に置く
+//     // stream: 1-24                        ルートの 1〜24 フレーム目に、ストリーム音（小さな音量の 440 Hz）のデータを置く
 //     // label: 3 loop                       ルートの 3 フレーム目にフレームラベル loop を付ける
 //     // label: 2 _over sprite 1             スプライト 1 の 2 フレーム目にラベルを付ける
 //   本文は「//// 」で始まる行で区切る。区切りが無ければ全体がルートの 1 フレーム目。
@@ -37,7 +38,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DefineSound, DefineSprite, DefineVideoStream, End, PlaceObject2, ShowFrame, pcmBytes, square, swf, tag, tone, u16 } from './mkfixtures.js';
+import { DefineSound, DefineSprite, DefineVideoStream, End, PlaceObject2, STREAM_TONE_SAMPLES, ShowFrame, SoundStreamHead, pcmBytes, square, streamToneBlock, swf, tag, tone, u16 } from './mkfixtures.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const srcDir = join(root, 'test/as');
@@ -122,6 +123,8 @@ function build(name) {
       clipActions: s.events?.map((name) => ({ events: EVENTS[name], code: actionBytes })),
     }));
   const tags = [];
+  const stream = /^\/\/ stream: (\d+)-(\d+)/m.exec(source)?.slice(1).map(Number);
+  if (stream) tags.push(SoundStreamHead(1, 5512, STREAM_TONE_SAMPLES));
   for (const { id, name: exportName, seconds } of sounds) {
     const samples = tone(22050, seconds);
     tags.push(DefineSound(id, 3, 22050, samples.length, pcmBytes(samples)), tag(56, [...u16(1), ...u16(id), ...cstr(exportName)]));
@@ -149,6 +152,7 @@ function build(name) {
   for (let n = 1; n <= rootFrames; n++) {
     const label = labels.has(n) ? [tag(43, cstr(labels.get(n)))] : []; // FrameLabel
     const placed = n === 1 ? videos.map((v) => PlaceObject2({ depth: v.depth, id: v.id, name: v.name, matrix: { tx: v.at[0] * 20, ty: v.at[1] * 20 } })) : [];
+    if (stream && n >= stream[0] && n <= stream[1]) tags.push(streamToneBlock(n));
     tags.push(...frame('', n, [...label, ...(n === 1 ? childrenOf(0) : []), ...placed]));
   }
   tags.push(End());

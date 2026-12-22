@@ -146,3 +146,69 @@ test('ストリーム音: フレームが進む間だけ鳴り、飛んだらそ
   const stream = movie.root.frames.stream;
   assert.deepEqual([stream.sound.format, stream.sound.rate, stream.sound.sampleCount, stream.sound.blocks.length], ['adpcm', 22050, 1838 * 8, 8]);
 });
+
+test('受け取りながら再生する間のストリーム音: 届いた分を、途切れないようにつなぐ', async () => {
+  const bytes = readFileSync(new URL('fixtures/as-streamsound.swf', import.meta.url));
+  const ends = (await parseSWF(bytes)).tags.filter((t) => t.code === 1).map((t) => t.offset + 2);
+  let time = 0, give;
+  const calls = [];
+  const audio = {
+    play: (sound, o) => { calls.push(['play', o.offset, sound.sampleCount / sound.rate, o.open]); return {}; },
+    append: (handle, sound, o) => calls.push(['append', o.time, sound.sampleCount / sound.rate - o.inPoint, o.inPoint]),
+    stop: () => calls.push(['stop']),
+  };
+  const source = new ReadableStream({ start: (c) => { give = c; } });
+  give.enqueue(bytes.slice(0, ends[15])); // 16 フレーム
+  const movie = await Movie.stream(source, { now: () => time, audio });
+  const tick = async (n) => { for (let i = 0; i < n; i++) { time += 1000 / 12; movie.advance(); } await new Promise((r) => { setTimeout(r, 5); }); };
+  await tick(1);
+  // 2 フレーム目から鳴らす。届いている 16 フレーム分のうち、2 フレーム目から後の 15 フレーム分（手前に 1 フレーム分が付く）
+  const frame = 460 / 5512;
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][3], true);
+  near(calls[0][2] - calls[0][1], 15 * frame);
+  const first = calls[0][1];
+  give.enqueue(bytes.slice(ends[15], ends[19])); // 17〜20 フレーム
+  await tick(0);
+  await tick(1);
+  give.enqueue(bytes.slice(ends[19]));
+  give.close();
+  await tick(0);
+  await tick(22); // 24 フレーム目まで。全部届いた後も、鳴らし直さずに続ける
+  assert.equal(movie.loading, false);
+  assert.equal(movie.root.currentFrame, 24);
+  let end = first + 15 * frame;
+  assert.ok(calls.length >= 3);
+  for (const [kind, at, seconds, lead] of calls.slice(1, -1)) {
+    assert.equal(kind, 'append');
+    near(at, end);
+    assert.ok(lead > 0.005); // つなぎ目を滑らかにするための、手前の音
+    end += seconds;
+  }
+  near(end, first + 23 * frame); // 2〜24 フレーム目の全部
+  assert.equal(calls.at(-1)[0], 'stop'); // 24 フレーム目の stop()
+});
+
+test('受け取りながら再生する間のストリーム音: 続きを待つ間は止めて、届いたら、その位置から鳴らし直す', async () => {
+  const bytes = readFileSync(new URL('fixtures/as-streamsound.swf', import.meta.url));
+  const ends = (await parseSWF(bytes)).tags.filter((t) => t.code === 1).map((t) => t.offset + 2);
+  let time = 0, give;
+  const calls = [];
+  const audio = { play: () => { calls.push(`play ${movie.root.currentFrame}`); return {}; }, append: () => {}, stop: () => calls.push(`stop ${movie.root.currentFrame}`) };
+  const source = new ReadableStream({ start: (c) => { give = c; } });
+  give.enqueue(bytes.slice(0, ends[3])); // 4 フレーム
+  const movie = await Movie.stream(source, { now: () => time, audio });
+  const tick = async (n) => { for (let i = 0; i < n; i++) { time += 1000 / 12; movie.advance(); } await new Promise((r) => { setTimeout(r, 5); }); };
+  await tick(10);
+  assert.deepEqual([movie.root.currentFrame, movie.root.buffering], [4, true]);
+  give.enqueue(bytes.slice(ends[3], ends[13])); // 14 フレーム: 4 フレーム目から数えて 11 フレーム分。まだ 1 秒に足りない
+  await tick(0);
+  await tick(3);
+  assert.equal(movie.root.currentFrame, 4);
+  give.enqueue(bytes.slice(ends[13], ends[14]));
+  await tick(0);
+  await tick(3);
+  assert.equal(movie.root.currentFrame, 7);
+  assert.deepEqual(calls, ['play 2', 'stop 4', 'play 5']);
+});

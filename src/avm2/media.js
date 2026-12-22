@@ -154,7 +154,15 @@ export function installMedia(vm, movie) {
       areSoundsInaccessible: () => false,
       computeSpectrum: () => {},
     },
-    staticValues: { bufferTime: 5 },
+  });
+  mixer.staticTraits.set('p:|bufferTime', {
+    kind: 'accessor', key: 'p:|bufferTime', name: 'bufferTime',
+    get: vm.native(() => movie.soundBufferTime),
+    set: vm.native((_, [v]) => {
+      const seconds = vm.toInt32(v);
+      if (seconds < 0) vm.throwError('RangeError', 2027, `Parameter bufferTime must be a non-negative number; got ${seconds}.`);
+      movie.soundBufferTime = seconds;
+    }),
   });
   mixer.staticTraits.set('p:|soundTransform', {
     kind: 'accessor', key: 'p:|soundTransform', name: 'soundTransform',

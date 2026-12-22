@@ -22,6 +22,7 @@
 //   「// field: name=名前 text=文字列 x=X y=Y」は、メインタイムラインの 1 フレーム目に、その名前のテキストフィールド
 //    （100×20 px、文字列は空白を含められない）を置く。
 //   「// sound: クラス名 seconds=秒」は、そのクラスに結び付いたサウンド（小さな音量の 440 Hz の音）を作る。
+//   「// stream: 1-24」は、メインタイムラインの 1〜24 フレーム目に、ストリーム音（小さな音量の 440 Hz）のデータを置く。
 //   「// scene: 名前 frame=F」「// label: 名前 frame=F」は、メインタイムラインのシーン（F フレーム目から始まる）とフレームラベルを、
 //    DefineSceneAndFrameLabelData に書く（FrameLabel タグは書かない）。シーンの指定が無ければ、全体を「Scene 1」にする。
 //   「// framelabel: 名前 frame=F」は、メインタイムラインの F フレーム目に FrameLabel タグを書く。
@@ -35,7 +36,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DefineSound, DefineSprite, End, PlaceObject2, RemoveObject2, ShowFrame, pcmBytes, square, swf, tag, tone, u16, u32 } from './mkfixtures.js';
+import { DefineSound, DefineSprite, End, PlaceObject2, RemoveObject2, STREAM_TONE_SAMPLES, ShowFrame, SoundStreamHead, pcmBytes, square, streamToneBlock, swf, tag, tone, u16, u32 } from './mkfixtures.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const srcDir = join(root, 'test/as3');
@@ -136,6 +137,8 @@ function build(name) {
   };
   // サウンド（22050 Hz、16 ビットの PCM）。キャラクタ ID は 200 以降。
   const sounds = [...source.matchAll(/^\/\/ sound: (\w+)(?: seconds=([\d.]+))?/gm)].map((m, i) => ({ cls: m[1], seconds: Number(m[2] ?? 0.3), id: 200 + i }));
+  // メインタイムラインのストリーム音（最初と最後のフレーム）。
+  const stream = /^\/\/ stream: (\d+)-(\d+)/m.exec(source)?.slice(1).map(Number);
   // バイナリデータ。キャラクタ ID は 300 以降。
   const binaries = [...source.matchAll(/^\/\/ binary: (\w+) text=(\S+)/gm)].map((m, i) => ({ cls: m[1], text: m[2], id: 300 + i }));
   // シーンとフレームラベル（DefineSceneAndFrameLabelData。フレーム番号は 0 始まりで書く）。
@@ -149,7 +152,9 @@ function build(name) {
   const timeline = (owner, count, shape) => {
     const mine = places.filter((p) => (p.in ?? doc) === owner);
     const tags = [];
+    if (owner === doc && stream) tags.push(SoundStreamHead(1, 5512, STREAM_TONE_SAMPLES));
     for (let f = 1; f <= count; f++) {
+      if (owner === doc && stream && f >= stream[0] && f <= stream[1]) tags.push(streamToneBlock(f));
       if (f === 1 && shape) tags.push(PlaceObject2({ depth: 1, id: 1 }));
       if (f === 1 && owner === doc) for (const field of fields) tags.push(PlaceObject2({ depth: field.depth, id: field.id, name: field.name, matrix: { tx: Number(field.x ?? 0) * 20, ty: Number(field.y ?? 0) * 20 } }));
       mine.forEach((p, i) => {

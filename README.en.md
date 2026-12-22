@@ -73,8 +73,9 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
   ```
 
   - If the connection is lost partway, a `warning` event is sent and playback stops at the last frame that arrived.
-  - An LZMA-compressed (ZWS) SWF starts playing after the whole file has arrived. A SWF with streaming sound on its main timeline waits, just before the frame where that sound starts,
-    until the whole file has arrived.
+  - An LZMA-compressed (ZWS) SWF starts playing after the whole file has arrived.
+  - When a SWF has streaming sound on its main timeline and the data does not arrive fast enough for the sound, the sound and the playhead stop, as in the real player,
+    and resume after 5 more seconds have been buffered. Scripts can change this time with `_soundbuftime` (`SoundMixer.bufferTime` in AS3).
   - SWFs loaded by scripts (`loadMovie`, `Loader`) are still shown after they have arrived completely.
 - With `trust`, network access can be narrowed with these attributes (when omitted, all are allowed, as in the real player):
   - `allow-networking`: `all` (default), `internal` (loading only, no page navigation), or `none` (neither). The same levels as the real player's `allowNetworking`.

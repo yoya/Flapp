@@ -1,0 +1,21 @@
+// _soundbuftime: ムービー全体で 1 つの整数。数にならない値は無視する。
+_root.createEmptyMovieClip("kid", 5);
+trace(_soundbuftime + " " + typeof(_soundbuftime));
+_soundbuftime = 1.7;
+trace(_soundbuftime);
+_soundbuftime = "3";
+trace(_soundbuftime);
+_soundbuftime = "abc";
+trace(_soundbuftime);
+_soundbuftime = undefined;
+trace(_soundbuftime);
+_soundbuftime = null;
+trace(_soundbuftime);
+_soundbuftime = -1;
+trace(_soundbuftime);
+_soundbuftime = 5000000000;
+trace(_soundbuftime);
+_soundbuftime = true;
+trace(_soundbuftime);
+kid._soundbuftime = 4;
+trace(kid._soundbuftime + " " + _root._soundbuftime + " " + _soundbuftime);

@@ -151,7 +151,11 @@ export const MAGIC = {
   _quality: { get: () => 'HIGH', set: () => {} },
   _highquality: { get: () => 1, set: () => {} },
   _focusrect: { get: () => 1, set: () => {} },
-  _soundbuftime: { get: () => 5, set: () => {} },
+  // ストリーム音を途切れさせないためにためる秒数。ムービー全体で 1 つ。整数に切り捨て、数にならない値は無視する（実機で確認）。
+  _soundbuftime: {
+    get: (c) => c.movie.soundBufferTime,
+    set: (c, v) => { if (!Number.isNaN(v)) c.movie.soundBufferTime = Math.max(-0x80000000, Math.min(0x7fffffff, Math.trunc(v))); },
+  },
   _xmouse: { get: (c) => c.mouseLocal().x / 20 },
   _ymouse: { get: (c) => c.mouseLocal().y / 20 },
   _parent: { get: (c) => c.parent?.scriptObject() },

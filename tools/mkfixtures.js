@@ -1314,10 +1314,13 @@ fixtures['sound-event'] = swf({
 
 // ストリーム音: タイムラインの各フレームに音のデータ (SoundStreamBlock) を置く。フレームが進む間だけ鳴る。
 // 1〜8 フレームに ADPCM のデータがあり、10 フレーム目で 3 フレーム目へ戻って（途中から鳴らし直し）、2 周目の 6 フレーム目で止まる。
-const SoundStreamHead = (format, rate, samplesPerFrame, latencySeek) => tag(18, [
+export const SoundStreamHead = (format, rate, samplesPerFrame, latencySeek) => tag(18, [
   soundFormat(0, rate, true, false), soundFormat(format, rate, true, false), ...u16(samplesPerFrame), ...(format === 2 ? u16(latencySeek ?? 0) : []),
 ]);
-const SoundStreamBlock = (data) => tag(19, data, true);
+export const SoundStreamBlock = (data) => tag(19, data, true);
+// 小さな音量の 440 Hz のストリーム音（12 fps、5512 Hz の ADPCM）の、n 番目（1 始まり）のフレームのデータ。
+export const STREAM_TONE_SAMPLES = 460;
+export const streamToneBlock = (n) => SoundStreamBlock(adpcmBytes(tone(5512, (STREAM_TONE_SAMPLES * n) / 5512).subarray(-STREAM_TONE_SAMPLES), 4));
 {
   const perFrame = 1838; // 22050 Hz / 12 fps を切り上げ
   const all = tone(22050, (perFrame * 8) / 22050, 520);

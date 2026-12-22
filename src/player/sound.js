@@ -10,7 +10,15 @@
 //                                       [{ time: 秒, left, right }]（0〜1）。volume は { ll, lr, rl, rr }（0〜1 を基準とする倍率）
 //   stop(handle)                      止める
 //   setVolume(handle, volume)         音量を変える
+//   append(handle, sound, options)    （省略できる）続きの音を、途切れないようにつなぐ。受け取りながら再生する間のストリーム音に使う。
+//                                       options = { time, inPoint }: play の offset と同じ数え方で time 秒の位置から、sound の
+//                                       inPoint 秒から後を鳴らす（inPoint より前には、つなぎ目の手前の音が入っている）。つなぐ handle は、play の options に open: true を付けて作る
 import { scanMP3 } from '../audio/decode.js';
+
+// 受け取りながら再生する間のストリーム音:
+const QUEUE_AHEAD = 2; // 鳴らす分の残りがこの秒数を切ったら、それまでに届いた分をつなぐ（細切れにつながないように、切るまでは待つ）
+const JOIN_LEAD = 0.01; // つなぐ音の前に付ける分（秒）。出力が、つなぎ目を滑らかにするのに使う
+const MP3_LEAD = 0.3; // MP3 では、もっと前から付ける。MP3 のフレームの復号は、前のフレームのデータと波形に依る
 
 const UNITY = { ll: 1, lr: 0, rl: 0, rr: 1 };
 
@@ -99,22 +107,39 @@ export class SoundMixer {
     const stream = clip.frames.stream;
     if (!stream) return;
     const current = this.playing.find((p) => p.stream && p.owner === clip);
-    const offset = clip.playing && !clip.removed ? stream.offsets.get(clip.currentFrame) : undefined;
+    const offset = clip.playing && !clip.removed && !clip.waiting ? stream.offsets.get(clip.currentFrame) : undefined;
     if (offset === undefined) {
       if (current) this.stop((p) => p === current);
       return;
     }
+    clip.streamed = true;
     if (current && current.nextFrame === clip.currentFrame) {
       current.nextFrame = clip.currentFrame + 1;
+      this.#extend(current, stream);
       return;
     }
     if (current) this.stop((p) => p === current);
-    const seconds = offset / stream.sound.rate;
+    // 全部届いていれば 1 本の音を、まだなら、今のフレームから、届いているところまでを鳴らす（続きは #extend でつなぐ）。
+    const open = !stream.sound;
+    const { sound, base } = open ? streamChunk(stream, stream.parts.findIndex((p) => p.frame === clip.currentFrame)) : { sound: stream.sound, base: 0 };
+    const seconds = offset / sound.rate;
     this.playing.push({
-      sound: stream.sound, owner: clip, onComplete: null, stream: true, nextFrame: clip.currentFrame + 1,
-      startedAt: this.movie.now() - seconds * 1000, seconds: soundSeconds(stream.sound), inPoint: 0,
-      handle: this.output?.play(stream.sound, { offset: seconds, inPoint: 0, outPoint: undefined, loops: 1, volume: this.#volume(clip) }) ?? null,
+      sound, owner: clip, onComplete: null, stream: true, nextFrame: clip.currentFrame + 1,
+      base, next: open ? stream.parts.length : null, // next: 次につなぐ parts の番号（全部を鳴らしていれば null）
+      startedAt: this.movie.now() - seconds * 1000, seconds: soundSeconds(sound), inPoint: 0,
+      handle: this.output?.play(sound, { offset: Math.max(0, seconds - base), inPoint: 0, outPoint: undefined, loops: 1, volume: this.#volume(clip), open }) ?? null,
     });
+  }
+
+  // 鳴らし始めた後に届いたストリーム音を、鳴っている音 entry の後ろにつなぐ。
+  #extend(entry, stream) {
+    if (entry.next === null || entry.next >= stream.parts.length) return;
+    const end = stream.parts[entry.next].at; // ここまでは、もう渡してある
+    const skip = streamSkip(entry.sound);
+    if (end - skip - (this.movie.now() - entry.startedAt) / 1000 > QUEUE_AHEAD) return;
+    const { sound, base } = streamChunk(stream, entry.next);
+    this.output?.append?.(entry.handle, sound, { time: end - skip - entry.base, inPoint: end - base });
+    entry.next = stream.parts.length;
   }
 
   /**
@@ -175,4 +200,34 @@ export function buildStream(head, blocks) {
   if (head.format === 'adpcm') sound.blocks = blocks.map((b) => ({ data: b.data, sampleCount: b.sampleCount }));
   if (head.format === 'mp3') sound.sampleCount = Math.max(samples, scanMP3(data).samples);
   return { sound, offsets };
+}
+
+/**
+ * 受け取りながら再生する間の、ストリーム音。届いたブロックを stream（最初は undefined）に足して返す。全部届いたら、buildStream の
+ * 結果（sound）を足す。
+ * offsets は buildStream と同じ。parts は { frame, sampleCount, data, at }。at は、全部を続けて復号したときの、そのブロックの始まり（秒）。
+ */
+export function growStream(stream, head, blocks) {
+  stream ??= { head, offsets: new Map(), parts: [], samples: 0, end: 0, sound: null };
+  for (const block of blocks.slice(stream.parts.length)) {
+    stream.offsets.set(block.frame, stream.samples);
+    stream.parts.push({ ...block, at: stream.end });
+    stream.samples += block.sampleCount;
+    const scan = head.format === 'mp3' ? scanMP3(block.data) : null;
+    stream.end += scan ? (scan.rate ? scan.samples / scan.rate : 0) : block.sampleCount / head.rate;
+  }
+  return stream;
+}
+
+// parts の from 番目から、届いているところまでを、1 本のサウンドにする。base は、その音の先頭の at（つなぐために、from より少し前から始まる）。
+function streamChunk({ head, parts }, from) {
+  let first = from;
+  const lead = head.format === 'mp3' ? MP3_LEAD : JOIN_LEAD;
+  while (first > 0 && parts[from].at - parts[first].at < lead) first--;
+  return { sound: buildStream(head, parts.slice(first)).sound, base: parts[first].at };
+}
+
+/** MP3 の先頭の読み飛ばし（SeekSamples）の秒数。復号した音は、この分だけ後ろにずれている。 */
+export function streamSkip(sound) {
+  return sound.format === 'mp3' ? Math.max(0, sound.seekSamples) / sound.rate : 0;
 }

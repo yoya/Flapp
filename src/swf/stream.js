@@ -4,7 +4,6 @@ import { TAG_END, lzmaBody, readMovieHeader, readSignature, readTag, readTags } 
 import { Reader } from './reader.js';
 
 const TAG_SHOW_FRAME = 1;
-const TAG_SOUND_STREAM_BLOCK = 19;
 // readFrames の最初の 1 つに、続けて届く分をどこまで含めるか: この時間（ミリ秒）途切れるまで、長くても FIRST_WAIT まで。
 const FIRST_QUIET = 10;
 const FIRST_WAIT = 100;
@@ -99,8 +98,6 @@ export async function* readSWF(source, { maxLength = 256 * 1024 * 1024 } = {}) {
  * end は、最後の 1 つだけ { complete, error, received }（readSWF の end と同じ）で、ほかは null。
  * 最初の 1 つは、続けて届いてくる分も含める。実機は、1 フレーム目のスクリプトを動かす前に、もう届いている分を全部読むので、
  * すぐ全部届く SWF では、1 フレーム目から後ろのラベルへも移れる（実機で確認）。
- * ルートにストリーム音（SoundStreamBlock）があるフレームからは、最後まで届いてから、まとめて 1 つで返す
- * （音は全部のブロックを 1 本につないで鳴らすので、途中までの分では鳴らせない）。
  */
 export async function* readFrames(source, options) {
   const input = open(source);
@@ -110,7 +107,7 @@ export async function* readFrames(source, options) {
       return: () => input.cancel(),
     }),
   }, options);
-  let header = null, tags = [], warnings = [], hold = false;
+  let header = null, tags = [], warnings = [];
   let ready = 0; // tags のうち、最後の ShowFrame までの数
   let size = null; // まだ返していない { received, decoded }
   let deadline = 0; // 最初の 1 つを返すまでの期限。返した後は Infinity
@@ -138,8 +135,7 @@ export async function* readFrames(source, options) {
         size = { received, decoded };
         for (const tag of part.tags) {
           tags.push(tag);
-          if (tag.code === TAG_SOUND_STREAM_BLOCK) hold = true;
-          if (tag.code === TAG_SHOW_FRAME && !hold) ready = tags.length;
+          if (tag.code === TAG_SHOW_FRAME) ready = tags.length;
         }
       }
     }

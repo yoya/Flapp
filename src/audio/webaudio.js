@@ -3,10 +3,15 @@
 //   const audio = new WebAudioOutput();
 //   const movie = await Movie.load(bytes, { audio });
 //   canvas.addEventListener('pointerdown', () => audio.resume()); // ブラウザは利用者の操作があるまで音を出さない
+import { streamSkip } from '../player/sound.js';
 import { decodeADPCM, decodeSound } from './decode.js';
 
+// 続きをつなぐ音は、終わりの HOLD 秒は続きの方で鳴らし、その始めの FADE 秒で入れ替える（同じ波形なので、混ぜても音は変わらない）。
+// 端までそのまま鳴らしてつなぐと、境目が出力のサンプルの間に来たときに、1 サンプルだけ抜けるか重なって、雑音になる。
+const HOLD = 0.005, FADE = 0.003;
+
 export class WebAudioOutput {
-  #buffers = new Map(); // サウンド → AudioBuffer、または復号中の Promise
+  #buffers = new WeakMap(); // サウンド → AudioBuffer、または復号中の Promise
 
   /** @param {AudioContext} [context] */
   constructor(context = new AudioContext()) {
@@ -34,12 +39,13 @@ export class WebAudioOutput {
   }
 
   // サウンドを AudioBuffer にする。PCM と ADPCM はその場で、MP3 と AAC（FLV の音声）はブラウザの復号（非同期）で。
-  #buffer(sound) {
+  // chunk は、ストリーム音の一部か。MP3 を、出力の周波数に変えずに復号する（変えると、区切りの位置がサンプルの間にずれて、つなぎ目が乱れる）。
+  #buffer(sound, chunk = false) {
     if (this.#buffers.has(sound)) return this.#buffers.get(sound);
     let result;
     if (sound.format === 'mp3' || sound.format === 'aac') {
       // decodeAudioData は渡したバッファを使い切るので、写しを渡す。
-      result = this.context.decodeAudioData(sound.data.slice().buffer).then((buffer) => {
+      result = (chunk ? new OfflineAudioContext(1, 1, sound.rate) : this.context).decodeAudioData(sound.data.slice().buffer).then((buffer) => {
         this.#buffers.set(sound, buffer);
         return buffer;
       }, () => {
@@ -83,24 +89,24 @@ export class WebAudioOutput {
    * 鳴らし始める。
    * @param {object} sound
    * @param {{ offset: number, inPoint: number, outPoint?: number, loops: number,
-   *           envelope?: Array<{ time: number, left: number, right: number }>, volume: { ll, lr, rl, rr } }} options
-   * @returns {object} stop / setVolume に渡す handle
+   *           envelope?: Array<{ time: number, left: number, right: number }>, volume: { ll, lr, rl, rr }, open?: boolean }} options
+   *   open: 後から append で続きをつなぐ
+   * @returns {object} stop / setVolume / append に渡す handle
    */
   play(sound, options) {
-    const handle = { stopped: false, source: null, gains: null, volume: options.volume };
+    // sources: 鳴っているか、これから鳴る音。input: それをつなぐ先。zero: offset が 0 の位置にあたる時刻（open のとき）
+    const handle = { stopped: false, sources: new Set(), input: null, gains: null, volume: options.volume, zero: 0, begun: null };
     // 音を出せない状態（利用者の操作を待っている間）に予約すると、出せるようになった瞬間にまとめて鳴ってしまう。鳴らさずに捨てる。
     if (this.context.state !== 'running') return handle;
     const start = (buffer) => {
-      if (!buffer || handle.stopped) return;
+      if (handle.stopped) return;
       const ctx = this.context;
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      // MP3 の先頭の読み飛ばし（SeekSamples）ぶんだけ、位置を後ろへずらす。
-      const skip = sound.format === 'mp3' ? Math.max(0, sound.seekSamples) / sound.rate : 0;
-      const inPoint = Math.min(options.inPoint + skip, buffer.duration);
-      const outPoint = Math.min((options.outPoint ?? buffer.duration - skip) + skip, buffer.duration);
+      const duration = buffer?.duration ?? 0;
+      const skip = streamSkip(sound); // MP3 の先頭の読み飛ばし（SeekSamples）ぶんだけ、位置を後ろへずらす。
+      const inPoint = Math.min(options.inPoint + skip, duration);
+      const outPoint = Math.min((options.outPoint ?? duration - skip) + skip, duration);
       const span = Math.max(0, outPoint - inPoint);
-      if (span <= 0) return;
+      if (span <= 0 && !options.open) return;
       // モノラルは左右に同じ音を出す。左右それぞれに音量の変化（エンベロープ）を掛け、その後で Sound の変換（左右の混ぜ方）を掛ける。
       const stereo = ctx.createGain();
       stereo.channelCount = 2;
@@ -119,7 +125,7 @@ export class WebAudioOutput {
       });
       // ll: 左 → 左、lr: 左 → 右、rl: 右 → 左、rr: 右 → 右
       const gains = { ll: ctx.createGain(), lr: ctx.createGain(), rl: ctx.createGain(), rr: ctx.createGain() };
-      source.connect(stereo).connect(splitter);
+      stereo.connect(splitter);
       splitter.connect(envelope[0], 0);
       splitter.connect(envelope[1], 1);
       envelope[0].connect(gains.ll).connect(merger, 0, 0);
@@ -127,10 +133,21 @@ export class WebAudioOutput {
       envelope[1].connect(gains.rl).connect(merger, 0, 0);
       envelope[1].connect(gains.rr).connect(merger, 0, 1);
       merger.connect(this.analyser);
-      handle.source = source;
+      handle.input = stereo;
       handle.gains = gains;
       handle.output = merger;
       this.setVolume(handle, handle.volume);
+      if (options.open) {
+        // 続きを、サンプルの単位でずれないようにつなぐため、始める時刻を決めて鳴らす。
+        const when = ctx.currentTime + 0.01;
+        handle.zero = when - options.offset;
+        if (buffer) this.#schedule(handle, buffer, when, inPoint + options.offset);
+        return;
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(stereo);
+      handle.sources.add(source);
       const loops = Math.max(1, options.loops);
       const offset = Math.min(options.offset, span * loops);
       if (loops > 1) {
@@ -141,19 +158,59 @@ export class WebAudioOutput {
       source.start(0, inPoint + (offset % span), span * loops - offset);
       source.onended = () => handle.output.disconnect();
     };
-    const buffer = this.#buffer(sound);
-    if (buffer instanceof Promise) buffer.then(start); // MP3 の復号が済んでから鳴らす
-    else start(buffer);
+    const buffer = this.#buffer(sound, options.open);
+    if (buffer instanceof Promise) handle.begun = buffer.then(start); // MP3 の復号が済んでから鳴らす
+    else handle.begun = Promise.resolve(start(buffer));
     return handle;
+  }
+
+  /**
+   * open で鳴らし始めた音の続きをつなぐ。つなぐ時刻を過ぎていれば、過ぎた分を飛ばす。
+   * @param {object} handle
+   * @param {object} sound
+   * @param {{ time: number, inPoint: number }} options  player/sound.js の冒頭を参照
+   */
+  async append(handle, sound, { time, inPoint }) {
+    if (!handle?.begun) return; // 音を出せない状態で始めたもの
+    const buffer = await this.#buffer(sound, true);
+    await handle.begun;
+    if (!buffer || handle.stopped) return;
+    const when = handle.zero + time - HOLD;
+    const late = Math.max(0, this.context.currentTime - when);
+    this.#schedule(handle, buffer, when + late, inPoint - HOLD + late, true);
+  }
+
+  // buffer の from 秒から後を、時刻 when から鳴らす（fadeIn なら、前の音と入れ替えながら）。start の offset は、サンプルの単位に
+  // 丸められるので、その分だけ時刻の方をずらす。
+  #schedule(handle, buffer, when, from, fadeIn = false) {
+    const offset = Math.ceil(from * buffer.sampleRate - 1e-3) / buffer.sampleRate;
+    const seconds = buffer.duration - HOLD - offset;
+    if (seconds <= 0) return;
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    const fade = this.context.createGain();
+    source.connect(fade).connect(handle.input);
+    if (fadeIn) {
+      fade.gain.setValueAtTime(0, when);
+      fade.gain.linearRampToValueAtTime(1, when + FADE);
+    }
+    const end = when - from + buffer.duration - HOLD;
+    fade.gain.setValueAtTime(1, Math.max(end, when + FADE));
+    fade.gain.linearRampToValueAtTime(0, Math.max(end, when + FADE) + FADE);
+    source.onended = () => { fade.disconnect(); handle.sources.delete(source); };
+    source.start(when + offset - from, offset, seconds + FADE);
+    handle.sources.add(source);
   }
 
   stop(handle) {
     if (!handle || handle.stopped) return;
     handle.stopped = true;
-    try {
-      handle.source?.stop();
-    } catch {
-      // まだ始まっていない
+    for (const source of handle.sources) {
+      try {
+        source.stop();
+      } catch {
+        // まだ始まっていない
+      }
     }
     handle.output?.disconnect();
   }

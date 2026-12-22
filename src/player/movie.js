@@ -8,7 +8,7 @@ import { TextFieldObject } from '../avm1/textfield.js';
 import { VideoScriptObject } from '../avm1/video.js';
 import { AVMFunction } from '../avm1/object.js';
 import { Drawing } from './drawing.js';
-import { SoundMixer, buildStream } from './sound.js';
+import { SoundMixer, buildStream, growStream } from './sound.js';
 import { decodable, embeddedSequence, vp6Source } from './video.js';
 import { parseDefineVideoStream, parseVideoFrame } from '../swf/video.js';
 import { parseDefineButtonSound, parseDefineSound, parseSoundStreamBlock, parseSoundStreamHead, parseStartSound } from '../swf/sound.js';
@@ -386,6 +386,7 @@ export class Movie {
     const started = Date.now();
     this.now = now ?? (() => Date.now() - started); // 再生開始からの経過ミリ秒
     this.sounds = new SoundMixer(this, audio ?? null);
+    this.soundBufferTime = 5; // 受け取りながら再生するとき、ストリーム音のためにためる秒数（_soundbuftime、SoundMixer.bufferTime）
     const traceOut = (text) => {
       const shown = this.legacy ? this.legacy.decode(text) : text;
       if (trace) trace(shown);
@@ -1560,10 +1561,11 @@ export class Movie {
         this.warn(`tag ${tag.name ?? tag.code} at offset ${tag.offset}: ${e.message}`);
       }
     }
+    if (frames.partial && streamBlocks.length) frames.stream = growStream(frames.stream, state.streamHead, streamBlocks);
   }
 
   #closeTimeline({ frames, streamHead, streamBlocks }) {
-    if (streamHead && streamBlocks.length) frames.stream = buildStream(streamHead, streamBlocks);
+    if (streamHead && streamBlocks.length) frames.stream = Object.assign(frames.stream ?? {}, buildStream(streamHead, streamBlocks));
     return frames;
   }
 
@@ -2426,6 +2428,9 @@ export class MovieClip extends DisplayObject {
     this.currentFrame = 0; // 1 始まり。0 はまだ何も実行していない
     this.playing = true;
     this.pendingGoto = 0; // まだ届いていないフレームへの移動（gotoAndStop）の行き先。無ければ 0
+    this.waiting = false; // 受け取りながら再生していて、続きを待っているか
+    this.streamed = false; // ストリーム音のあるフレームを再生したか
+    this.buffering = false; // ストリーム音のデータをためているか（#fillsSoundBuffer）
     this.clipActions = desc.clipActions ?? null;
     this.unloadPending = false; // 取り除かれたが、unload の処理がまだ済んでいない
     this.limbo = null; // unload 待ちの子（名前での参照だけは続く）
@@ -2640,6 +2645,7 @@ export class MovieClip extends DisplayObject {
   /** 指定フレームへ移動する。途中のフレームは配置・削除だけを行い、アクションは移動先のものだけを実行する。 */
   gotoFrame(n, play) {
     this.pendingGoto = 0;
+    if (this.buffering) this.buffering = 'moved';
     if (this.frames.length === 0) return;
     // まだ届いていないフレームへ: 届いている最後のフレームまで進む（途中のアクションは実行しない）。止まる移動なら、残りは届くたびに
     // 進める（resumeGoto）。再生する移動なら、そこから普通に再生する。stop は残りの移動を取り消さず、play は取り消す（実機で確認）。
@@ -2776,6 +2782,8 @@ export class MovieClip extends DisplayObject {
 
   /** このクリップを 1 フレーム進める（子は Movie.advance が別に進める）。最終フレームの次は 1 フレーム目へ戻る。 */
   tick() {
+    this.waiting = this.frames.partial === true && this.#fillsSoundBuffer();
+    if (this.waiting && !this.movie.isAS3) return; // AS1 / AS2 では、ためている間は、このクリップの enterFrame も届かない（子には届く）
     this.movie.fire(this, 'enterFrame');
     // 読み込んだ中身の始まり。1 フレーム目を実行し、このフレームのアクションが済んだ後に onLoadInit を届ける。
     const content = this.contentPending;
@@ -2792,10 +2800,26 @@ export class MovieClip extends DisplayObject {
       this.loadInit = null;
       return;
     }
-    if (this.playing && this.totalFrames > 1) {
+    if (this.playing && this.totalFrames > 1 && !this.waiting) {
       if (this.currentFrame < this.frames.length) this.#runFrame(this.currentFrame + 1, true);
-      else if (!this.frames.partial) this.#rewind(1); // 続きが届いていなければ、待つ
+      else if (!this.frames.partial) this.#rewind(1);
+      else this.waiting = true; // 続きが届いていない
     }
+  }
+
+  // 受け取りながら再生しているルートで、ストリーム音のデータをためているところか。音のあるフレームを再生した後で、続きが届いていなければ
+  // ため始めて、今のフレームから soundBufferTime 秒ぶんのフレームが届くか、全部届くまで続ける。途中で切れると、ためたまま止まる。
+  // 止めると、ためるのをやめる。ほかのフレームへ移って再生すると、1 フレームだけ進んでから、また、ためる（どれも実機で確認）。
+  #fillsSoundBuffer() {
+    const { frames, movie } = this;
+    if (!this.playing || !this.streamed) return (this.buffering = false);
+    if (this.buffering === 'moved') {
+      this.buffering = true;
+      return false;
+    }
+    const filled = frames.length - this.currentFrame + 1 >= movie.soundBufferTime * movie.frameRate;
+    this.buffering = !filled && (this.buffering === true || this.currentFrame >= frames.length);
+    return this.buffering;
   }
 
   // StartSound の音。StartSound2 は、AS3 のクラス名（pkg.Name）に結び付いた音を鳴らす。
