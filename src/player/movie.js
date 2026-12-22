@@ -226,7 +226,7 @@ export class Movie {
    *             allowed: () => 許しているか、screen: () => { width, height }（画面の大きさ）、exit: () => void、
    *             allowedInteractive?: () => 真なら fullScreenInteractive を許す（AS3 の allowsFullScreenInteractive）、
    *             restrictKeys?: () => 真なら、全画面では、文字の入力と、矢印・空白・Tab・Shift のほかのキーを受け付けない。
-   *             fullScreenInteractive では、ホストが acceptInteractive を呼ぶまで制限する、
+   *             'lite' なら、Enter と 0〜9・*・# のキーも受け付ける（Flash Lite）。fullScreenInteractive では、ホストが acceptInteractive を呼ぶまで制限する、
    *             enter: (interactive) => { width, height, ratio } | null   全画面に入り始めて、その大きさ (px) を返す。断るなら null。
    *             実際の大きさが決まったときと、利用者が抜けたときは、ホストが setFullscreen を呼ぶ
    *   language: System.capabilities.language の値（'ja' など。既定は 'en'）
@@ -925,7 +925,10 @@ export class Movie {
   #fullscreenCommand = null; // fscommand("fullscreen") の、まだ効いていない指定
   // 全画面でのキーの制限（restrictKeys の値。null なら制限しない）。偽の画面に、パスワードなどを打たせないため。
   #keyLimit = null;
-  #keyBlocked(code) { return !!this.#keyLimit && ![9, 16, 32, 37, 38, 39, 40].includes(code); }
+  #keyBlocked(code, ascii) {
+    if (!this.#keyLimit || [9, 16, 32, 37, 38, 39, 40].includes(code)) return false;
+    return !(this.#keyLimit === 'lite' && (code === 13 || /[0-9*#]/.test(String.fromCharCode(ascii))));
+  }
 
   // --- 入力 ---
 
@@ -1160,7 +1163,7 @@ export class Movie {
    * @param {number} [ascii] 文字コード（Key.getAscii() の値）。省略すると、英字は小文字、数字と空白はそのままの文字とみなす
    */
   keyDown(code, ascii = code >= 65 && code <= 90 ? code + 32 : (code >= 48 && code <= 57) || code === 32 ? code : 0, { shift = false, ctrl = false, alt = false } = {}) {
-    if (this.#keyBlocked(code)) return;
+    if (this.#keyBlocked(code, ascii)) return;
     this.avm?.keyEvent(code, ascii, true);
     this.#broadcast('keyDown', 'Key', 'onKeyDown');
     // ボタンの keyPress。同じキーに反応するボタンがいくつあっても、実行されるのは表示順でいちばん下（奥）の 1 つだけ（実機で確認）。
@@ -1207,7 +1210,7 @@ export class Movie {
 
   /** キーが離されたことを伝える。 */
   keyUp(code) {
-    if (this.#keyBlocked(code) && !this.#keyChars.has(code)) return; // 押したことを伝えていないキーは、離したことも伝えない
+    if (this.#keyBlocked(code, 0) && !this.#keyChars.has(code)) return; // 押したことを伝えていないキーは、離したことも伝えない
     this.avm?.keyEvent(code, 0, false);
     this.#broadcast('keyUp', 'Key', 'onKeyUp');
     this.runActions();

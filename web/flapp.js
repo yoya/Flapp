@@ -17,7 +17,8 @@
 //       利用者が「許可」を押すまでは、ふつうの全画面と同じに、矢印・空白・Tab・Shift のほかのキーは届かない）、
 //       fullscreen-fit（全画面で、縦横の比が合わないときの合わせ方。contain: 全体を収める、cover: 余白なしで、はみ出しは切る、fill: 比を無視して引き伸ばす。
 //       付けると、全画面の中に切り替えのボタンも出る。付けなければ、SWF の scaleMode に従う）、
-//       flash-lite（FSCommand2 を Flash Lite として実行し、fscommand2 のイベントで知らせる。detail.result に結果を入れる）。
+//       flash-lite（FSCommand2 を Flash Lite として実行し、fscommand2 のイベントで知らせる。detail.result に結果を入れる。
+//       FullScreen は、ページが結果を入れなければ、allowfullscreen が "true" のとき全画面にする。全画面でも、Enter と 0〜9・*・# は届く）。
 // プロパティ: movie（再生中の Movie）、メソッド: load(url か bytes, { label })、stop()、enterFullscreen() / exitFullscreen()（ページの側から全画面にする。属性は要らない）。
 // イベント: trace（detail に文字列）、warning、error、loaded（再生を始めたとき。streaming では、まだ全部は届いていないことがある）、fullscreen（全画面に出入りしたとき。detail が真なら入った）。画面の大きさは SWF のステージの大きさ（CSS で変えられる）。
 // 入力は、マウスかタッチ（タップはクリック、なぞるとドラッグ）と、キー（要素をクリックして選んでいる間）。音は、ページを最初にクリックするかキーを押した後から鳴る。
@@ -301,6 +302,8 @@ export class FlappPlayer extends HTMLElement {
   #popped = false; // そのために、popover の属性を足したか
   #requested = false; // ブラウザに全画面を頼んでいて、まだ取り消していないか
   #leaving = false; // ブラウザの全画面から、出る途中か
+  #liteWaiting = false; // FSCommand2 の FullScreen が、利用者の操作を待っているか
+  #liteDone = false; // 利用者が全画面を抜けたので、もう FSCommand2 の FullScreen には従わないか
   #ask = null; // fullScreenInteractive の「許可」の画面
   #asking = false;
   #askedAt = 0;
@@ -377,6 +380,14 @@ export class FlappPlayer extends HTMLElement {
     canvas.tabIndex = 0;
     for (const type of ['pointerdown', 'keydown']) this.addEventListener(type, () => { this.#lastInput = performance.now(); }, { capture: true });
     for (const type of ['pointerdown', 'pointerup', 'keydown']) this.addEventListener(type, () => { this.#lastGesture = performance.now(); }, { capture: true });
+    // FSCommand2 の FullScreen が待っていれば、最初の操作で全画面にする（ブラウザは、pointerdown では許さないことがある）
+    for (const type of ['pointerup', 'keydown']) {
+      this.addEventListener(type, (e) => {
+        if (!this.#liteWaiting || !this.movie || e.key === 'Escape') return;
+        if (this.movie.displayState !== 'normal' || this.movie.requestDisplayState('fullScreen')) this.#liteWaiting = false;
+        this.#draw();
+      }, { capture: true });
+    }
     this.addEventListener('fullscreenchange', (e) => { if (e.target === this) this.#fullscreenChanged(); });
     window.addEventListener('resize', () => { if (this.#isFull()) this.#fullscreenChanged(); });
     window.addEventListener('keydown', (e) => { if (this.#filling && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); this.exitFullscreen(); } }, { capture: true });
@@ -469,6 +480,18 @@ export class FlappPlayer extends HTMLElement {
     this.#ask.className = shown ? 'ask shown' : 'ask';
   }
 
+  // FSCommand2 の FullScreen（Flash Lite）。受け付ければ 0、許していなければ -1。携帯の SWF は最初のフレームで呼ぶことが多いが、
+  // ブラウザは操作の直後しか許さないので、次の操作まで待つ。利用者が抜けた後は、もう従わない。
+  #liteFullscreen(on) {
+    if (!this.#allows('allowfullscreen')) return -1;
+    this.#liteWaiting = false;
+    const full = !!this.movie && this.movie.displayState !== 'normal';
+    if (!on) { if (full) this.movie.requestDisplayState('normal'); return 0; }
+    if (full) return 0;
+    if (this.#liteDone) return -1;
+    this.#liteWaiting = !this.movie?.requestDisplayState('fullScreen');
+    return 0;
+  }
 
   #fit() { return FITS[this.getAttribute('fullscreen-fit')]?.[0] ?? null; }
 
@@ -502,6 +525,7 @@ export class FlappPlayer extends HTMLElement {
     if (!on) this.#lastGesture = -Infinity; // 抜けた直後に、スクリプトがすぐ全画面へ戻せないようにする（また操作すれば入れる）
     this.#showFit();
     if (!this.#fromScript) {
+      if (!on && this.movie && this.movie.displayState !== 'normal') this.#liteDone = true; // 利用者かページが抜けたか、ブラウザが断った
       this.movie?.setFullscreen(on, on ? this.#area() : null);
       this.#draw();
     }
@@ -517,7 +541,7 @@ export class FlappPlayer extends HTMLElement {
     return {
       allowed: () => this.#allows('allowfullscreen'),
       allowedInteractive: () => this.#allows('allowfullscreen') && this.#allows('allowfullscreeninteractive'),
-      restrictKeys: () => true,
+      restrictKeys: () => (this.hasAttribute('flash-lite') ? 'lite' : true),
       screen: () => { const { width, height } = window.screen; return { width, height }; },
       enter: (interactive) => {
         if (!mine() || !this.#allows('allowfullscreen') || (interactive && !this.#allows('allowfullscreeninteractive'))) return null;
@@ -601,11 +625,11 @@ export class FlappPlayer extends HTMLElement {
         matchPlayer: this.hasAttribute('match-player'), rasterize: this.#renderer.rasterizer(), decodeImage, fullscreen: this.#scriptFullscreen(generation),
         encoding: this.getAttribute('encoding') ?? defaultEncoding(), language: navigator.language.slice(0, 2),
         // flash-lite: FSCommand2 を Flash Lite として実行する。処理は fscommand2 のイベントで受ける（detail.result に結果を入れる。
-        // 入れなければ -1 = 対応していない）。
+        // 入れなければ、FullScreen は Flapp が処理し、ほかは -1 = 対応していない。preventDefault すると、FullScreen も -1 のまま）。
         fscommand2: this.hasAttribute('flash-lite') ? (command, args, { setVariable }) => {
           const detail = { command, args, result: -1, setVariable };
-          this.dispatchEvent(new CustomEvent('fscommand2', { detail }));
-          return detail.result;
+          const left = this.dispatchEvent(new CustomEvent('fscommand2', { detail, cancelable: true })) && detail.result === -1;
+          return left && generation === this.#generation && /^fullscreen$/i.test(command) ? this.#liteFullscreen(/^(true|1)$/i.test(String(args[0]))) : detail.result;
         } : undefined,
       });
     } catch (e) {
@@ -640,7 +664,7 @@ export class FlappPlayer extends HTMLElement {
     this.movie?.stopLoading();
     this.movie?.sounds.stop(); // 鳴っている音も止める
     this.movie = null;
-    this.#asking = false;
+    this.#liteWaiting = this.#liteDone = this.#asking = false;
     this.#showAsk();
   }
 

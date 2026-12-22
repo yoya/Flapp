@@ -462,3 +462,52 @@ test('fullScreenInteractive: 「許可」をマウスかタッチで押すまで
   el.exitFullscreen();
   assert.equal(ask.className, 'ask');
 });
+
+// 最初のフレームで FSCommand2("FullScreen", value) を呼んで、結果を trace する SWF
+const liteMovie = (value) => {
+  const str = (s) => [0x96, s.length + 2, 0, 0, ...Buffer.from(s), 0];
+  const actions = [...str(value), ...str('FullScreen'), ...str('2'), 0x2d, 0x26, 0];
+  const tag = (code, body) => [(code << 6 | body.length) & 0xff, code >> 2, ...body];
+  const body = [0, 0, 12, 1, 0, ...tag(12, actions), ...tag(1, []), ...tag(0, [])]; // 大きさ 0、12 fps、1 フレーム
+  const length = 8 + body.length;
+  return new Uint8Array([0x46, 0x57, 0x53, 4, length & 0xff, length >> 8, 0, 0, ...body]);
+};
+
+test('flash-lite: FSCommand2 の FullScreen は、次の操作で全画面にする。利用者が抜けたら、もう従わない', async (t) => {
+  const { el, fire, of } = await fullscreenSetup(t, false);
+  el.setAttribute('allowfullscreen', 'true');
+  el.setAttribute('flash-lite', '');
+  await el.load(liteMovie('true'));
+  assert.deepEqual([of('trace').at(-1)[1], el.movie.displayState, el.movie.fullscreen.restrictKeys()], ['0', 'normal', 'lite']);
+  fire('pointerdown');
+  assert.equal(el.movie.displayState, 'normal'); // 押しただけでは、ブラウザが許さないことがある
+  fire('pointerup');
+  assert.equal(el.movie.displayState, 'fullScreen');
+  el.exitFullscreen();
+  const again = () => el.movie.avm.fscommand2('fullscreen', ['1'], {});
+  assert.equal(again(), -1);
+  fire('pointerdown'); fire('pointerup');
+  assert.equal(el.movie.displayState, 'normal');
+  await el.load(liteMovie('true')); // 読み直せば、また従う
+  assert.equal(el.movie.avm.fscommand2('FullScreen', ['false'], {}), 0); // 待つのをやめる
+  fire('pointerdown'); fire('pointerup');
+  assert.equal(el.movie.displayState, 'normal');
+  assert.equal(again(), 0); // 操作の直後なら、すぐに入る
+  assert.equal(el.movie.displayState, 'fullScreen');
+  assert.equal(el.movie.avm.fscommand2('FullScreen', ['false'], {}), 0);
+  assert.equal(el.movie.displayState, 'normal');
+});
+
+test('flash-lite: 許していないか、ページが処理した FullScreen には、手を出さない', async (t) => {
+  const { el, fire, of } = await fullscreenSetup(t, false);
+  el.setAttribute('flash-lite', '');
+  await el.load(liteMovie('true'));
+  assert.equal(of('trace').at(-1)[1], '-1');
+  el.setAttribute('allowfullscreen', 'true');
+  let handle = (e) => { e.detail.result = 7; };
+  el.addEventListener('fscommand2', (e) => handle(e));
+  const run = async () => { await el.load(liteMovie('true')); fire('pointerdown'); fire('pointerup'); return [of('trace').at(-1)[1], el.movie.displayState]; };
+  assert.deepEqual(await run(), ['7', 'normal']);
+  handle = (e) => e.preventDefault();
+  assert.deepEqual(await run(), ['-1', 'normal']);
+});

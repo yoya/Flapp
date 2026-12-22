@@ -46,7 +46,7 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
 | `fullscreen-fit` | How to fit the picture in full screen when the aspect ratios differ: `contain` (show all of it), `cover` (no margins, cropping the rest), or `fill` (stretch, ignoring the ratio). It also adds a button for switching in full screen |
 | `encoding` | The character encoding for SWF 5 and earlier (by default it is chosen from the browser's language) |
 | `match-player` | Do not show what the real player does not show |
-| `flash-lite` | Run FSCommand2 as Flash Lite does ([details](DESIGN.en.md#fscommand2-of-flash-lite)) |
+| `flash-lite` | Run FSCommand2 as Flash Lite does, for SWFs made for mobile phones ([details](DESIGN.en.md#fscommand2-of-flash-lite)) |
 
 - The size is the SWF's stage size (it can be changed with CSS). Sound plays after the page is first clicked or a key is pressed.
 - Events: `trace` (`event.detail` holds the string from `trace()`; when not trusted, also the URL the script requested), `warning`, `error`, `loaded` (when playback starts), and `fullscreen` (when full screen is entered or left).

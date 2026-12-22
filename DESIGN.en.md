@@ -96,7 +96,8 @@ area. It is computed in one place, [src/player/view.js](src/player/view.js), and
 
 - The attributes that allow it have the same names as in Flash's embedding tags, and allow it only with `"true"` (case does not matter).
 - In full screen, however it was entered, text input and keys other than the arrows, space, Tab, and Shift do not arrive, so that a fake screen cannot
-  collect passwords. This follows Adobe's documents; it was not compared with the standalone player, which does not
+  collect passwords. With `flash-lite`, the keys of a mobile phone, Enter, 0-9, `*`, and `#`, also arrive (this cannot protect digits such as a PIN, so
+  do not add `allowFullScreen` for SWFs you do not trust). This follows Adobe's documents; it was not compared with the standalone player, which does not
   restrict keys.
 - With both `allowFullScreen` and `allowFullScreenInteractive` set to `"true"`, a SWF can enter `fullScreenInteractive`, where text can be typed. The
   domain and an "Allow" button are shown, and keys stay restricted until it is pressed. Then `fullScreenInteractiveAccepted` arrives. So that playing a game
@@ -174,7 +175,12 @@ FSCommand2 is then run as Flash Lite does (it takes its arguments and returns a 
 </script>
 ```
 
-What each command does is decided by the page (Flapp does not run any command by itself). From code, pass the same handler as the
+For `FullScreen` only, if the page does not set a result, Flapp goes full screen when `allowFullScreen="true"` and returns 0 (-1 when not allowed).
+SWFs for mobile phones often call it in the first frame, while browsers allow full screen only right after a user action, so Flapp waits for the next click
+or key press. After the user leaves full screen, it is not obeyed until the SWF is loaded again. Call `preventDefault()` on the event to keep Flapp from
+handling it.
+
+What the other commands do is decided by the page. From code, pass the same handler as the
 `fscommand2` option of `Movie.load`.
 
 # Passing input

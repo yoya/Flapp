@@ -77,6 +77,7 @@ test('全画面では、restrictKeys に従って文字のキーが届かない�
   assert.deepEqual(await seen(false, script('fullScreen')), all);
   assert.deepEqual(await seen(true, script('fullScreen')), web);
   assert.deepEqual(await seen(true, (m) => m.setFullscreen(true, SCREEN)), web); // ページから入ったとき
+  assert.deepEqual(await seen('lite', script('fullScreen')), both([49, 51, 186, 97, 37, 32, 13, 9, 16])); // 0〜9・*・# と Enter
   assert.deepEqual(await seen(true, script('fullScreenInteractive')), web); // 許可の前
   assert.deepEqual(await seen(true, (m) => { script('fullScreenInteractive')(m); m.acceptInteractive(); }), all);
   assert.deepEqual(await seen(true, (m) => { script('fullScreen')(m); m.acceptInteractive(); }), web);

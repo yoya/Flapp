@@ -47,6 +47,7 @@
   </label>
   <label><input type="checkbox" id="allow-full"> allowFullScreen（SWF のスクリプトによる全画面を許す）</label>
   <label><input type="checkbox" id="allow-interactive"> allowFullScreenInteractive（文字も打てる全画面 fullScreenInteractive も許す）</label>
+  <label><input type="checkbox" id="flash-lite"> 携帯の SWF（FSCommand2 を Flash Lite として実行する）</label>
 </p>
 <flapp-player id="player" style="display: none"></flapp-player>
 <canvas id="flv" style="display: none"></canvas>
@@ -98,6 +99,9 @@
   allowFull.addEventListener('change', () => player.setAttribute('allowfullscreen', allowFull.checked));
   const allowInteractive = document.getElementById('allow-interactive');
   allowInteractive.addEventListener('change', () => player.setAttribute('allowfullscreeninteractive', allowInteractive.checked));
+  // Flash Lite: 変えると、ムービーを最初から読み直す。
+  const flashLite = document.getElementById('flash-lite');
+  flashLite.addEventListener('change', () => { clear(); player.toggleAttribute('flash-lite', flashLite.checked); });
   full.addEventListener('click', () => {
     if (player.movie) player.enterFullscreen();
     else canvas.requestFullscreen?.().catch((e) => { warnings.textContent += `${e.message}\n`; }); // FLV
