@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { constants, deflateSync } from 'node:zlib';
 import { lzmaDecode } from '../src/swf/lzma.js';
 import { parseSWF } from '../src/swf/parse.js';
 import { SWFError } from '../src/swf/reader.js';
@@ -184,4 +185,13 @@ test('zlib: 圧縮データそのものが壊れていれば、これまでど�
   const bad = Uint8Array.from(readFileSync(new URL('fixtures/cws-hello.swf', import.meta.url)));
   bad.fill(0xff, 10); // deflate のブロックの種類が無効になる
   await assert.rejects(parseSWF(bad), SWFError);
+});
+
+test('zlib: 途中から壊れていれば、読めた範囲を返して、壊れていることを警告する', async () => {
+  const plain = swf({ version: 8, tags: [tag(1), tag(77, new Array(400000).fill(0).map((_, i) => (i * i) % 251)), tag(0)] });
+  // ブロックの境目で区切った後ろを、無効なブロック（種類 3）にする
+  const bad = Uint8Array.from([0x43, ...plain.subarray(1, 8), ...deflateSync(plain.subarray(8, 300000), { finishFlush: constants.Z_SYNC_FLUSH }), ...new Array(100).fill(0xff)]);
+  const s = await parseSWF(bad);
+  assert.equal(s.tags[0].code, 1);
+  assert.match(s.warnings[0], /zlib data is damaged/);
 });

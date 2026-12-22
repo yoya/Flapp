@@ -1,6 +1,9 @@
 // zlib 展開。出力は limit バイトで打ち切る（展開爆弾への備え）。
 import { SWFError } from './reader.js';
 
+// 誤りの説明。実装によっては空なので、そのときは決まった文にする（空のままだと、誤りが無いのと区別が付かない）。
+const reason = (e) => e.message || 'invalid data';
+
 /**
  * @param {Uint8Array} data  zlib 形式の圧縮データ
  * @param {number} limit     出力の上限バイト数
@@ -34,7 +37,7 @@ export async function inflate(data, limit, { partial = false } = {}) {
     }
   } catch (e) {
     // partial: 壊れた圧縮データ（末尾の検査の誤りなど）は、そこまでに展開できた分を返す。実機は、読めた分だけを使って描く。
-    if (!partial) throw new SWFError(`zlib: ${e.message}`);
+    if (!partial) throw new SWFError(`zlib: ${reason(e)}`);
     if (total === 0) {
       // 末尾の検査だけが誤っていると、ストリームの方は何も返さないことがある。頭（CMF と FLG）が正しいときだけ、
       // 同期版の展開器で、検査を見ずに読み直す。
@@ -44,11 +47,11 @@ export async function inflate(data, limit, { partial = false } = {}) {
       if (headOk) {
         try { bytesSync = inflateSync(data, 2, limit); } catch { bytesSync = null; }
       }
-      if (!bytesSync) throw new SWFError(`zlib: ${e.message}`);
-      return { bytes: bytesSync, truncated: false, damaged: e.message };
+      if (!bytesSync) throw new SWFError(`zlib: ${reason(e)}`);
+      return { bytes: bytesSync, truncated: false, damaged: reason(e) };
     }
     truncated = true;
-    damaged = e.message;
+    damaged = reason(e);
   }
 
   const bytes = new Uint8Array(total);
