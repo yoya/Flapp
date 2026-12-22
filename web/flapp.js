@@ -294,6 +294,7 @@ export class FlappPlayer extends HTMLElement {
   static observedAttributes = ['src', 'trust', 'encoding', 'match-player', 'allow-networking', 'allow-origins', 'credentials', 'allow-navigation', 'redirect-to', 'flash-lite', 'scale', 'salign', 'fullscreen-fit'];
   #canvas = document.createElement('canvas');
   #renderer = new CanvasRenderer(this.#canvas);
+  #drawnShrink = 1; // 最後に描いたときの #shrink()
   #probe = document.createElement('div'); // 要素の高さが、中身によらず決まっているかを見る（#box）
   #timer = 0;
   #generation = 0; // load のたびに増やし、古い読み込みの続きを捨てる
@@ -395,7 +396,7 @@ export class FlappPlayer extends HTMLElement {
     }
     this.addEventListener('fullscreenchange', (e) => { if (e.target === this) this.#fullscreenChanged(); });
     window.addEventListener('resize', () => { if (this.#isFull()) this.#fullscreenChanged(); else this.#resized(); });
-    if (typeof ResizeObserver === 'function') { const sizes = new ResizeObserver(() => this.#resized()); for (const el of [this, this.#probe]) sizes.observe(el); }
+    if (typeof ResizeObserver === 'function') { const sizes = new ResizeObserver(() => this.#resized()); for (const el of [this, this.#probe, this.#canvas]) sizes.observe(el); }
     window.addEventListener('keydown', (e) => { if (this.#filling && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); this.exitFullscreen(); } }, { capture: true });
     // 画面の外にあるときは遅くする（実機のプラグインと同じく 1 秒に 2 回）。ページが隠れているときは、ブラウザがタイマーを止める。
     if (typeof IntersectionObserver === 'function') new IntersectionObserver((entries) => { this.#visible = entries.at(-1).isIntersecting; }).observe(this);
@@ -540,7 +541,10 @@ export class FlappPlayer extends HTMLElement {
     const { movie } = this;
     if (!movie || this.#isFull() || movie.displayState !== 'normal' || !this.getClientRects().length) return;
     const box = this.#box(), now = movie.viewport;
-    if (box?.width === now?.width && box?.height === now?.height && box?.ratio === now?.ratio) return;
+    if (box?.width === now?.width && box?.height === now?.height && box?.ratio === now?.ratio) {
+      if (!box && this.#shrink() !== this.#drawnShrink) this.#draw();
+      return;
+    }
     movie.setViewport(box);
     this.#draw();
   }
@@ -708,6 +712,12 @@ export class FlappPlayer extends HTMLElement {
     this.#showAsk();
   }
 
+  /** ページの幅に収まるように、CSS が canvas を縮めている割合（1 以下）。枠も全画面も使っていないときだけ意味を持つ。 */
+  #shrink() {
+    const width = parseFloat(getComputedStyle(this.#canvas).width);
+    return width > 0 ? Math.min(1, width / this.movie.frameBox().width) : 1; // 表示されていないときは測れない
+  }
+
   #draw() {
     const movie = this.movie;
     if (!movie) return;
@@ -715,12 +725,12 @@ export class FlappPlayer extends HTMLElement {
     if (full !== (movie.displayState !== 'normal')) return; // ブラウザが全画面に出入りしている途中。終わると、また呼ばれる
     const ratio = window.devicePixelRatio || 1;
     const area = movie.viewport; // 全画面か、ページが大きさを決めた枠
-    const scale = area ? Math.min(ratio, Math.sqrt(MAX_FULL_PIXELS / (area.width * area.height))) : ratio;
+    // 縮んで見えるときは、描いた絵を縮めるのではなく、見える大きさで描く（極細線の太さなどが、実機と同じく画素に合う）。
+    if (!area) Object.assign(this.#canvas.style, { position: '', maxWidth: '', width: `${movie.frameBox().width}px`, height: '' });
+    this.#drawnShrink = area ? 1 : this.#shrink();
+    const scale = area ? Math.min(ratio, Math.sqrt(MAX_FULL_PIXELS / (area.width * area.height))) : ratio * this.#drawnShrink;
     this.#renderer.render(movie, scale);
-    if (!area) { // 高さは CSS（height: auto）が、縦横の比で決める
-      Object.assign(this.#canvas.style, { position: '', maxWidth: '', width: `${this.#canvas.width / scale}px`, height: '' });
-      return;
-    }
+    if (!area) return;
     this.#canvas.style.position = full ? '' : 'absolute'; // 枠の大きさに影響しないようにする
     this.#canvas.style.maxWidth = full ? '' : 'none';
     this.#canvas.style.width = full ? '100%' : `${area.width}px`;

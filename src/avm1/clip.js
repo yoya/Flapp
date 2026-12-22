@@ -346,10 +346,10 @@ export function installMovieClip(vm) {
     globalToLocal: (self, [pt]) => { convertPoint(vm, pt, invert(self.clip.worldMatrix())); },
     // --- 描画 API（座標は px） ---
     clear: (self) => { self.clip.drawing().clear(); },
-    // 第 4 引数以降（pixelHinting、noScale、capsStyle、jointStyle、miterLimit）は SWF 8 から。名前は大文字と小文字を区別する。
+    // 太さは、小数を切り捨てる（実機の画面で確認。0.5 は極細線になる）。第 4 引数以降（pixelHinting、noScale、capsStyle、jointStyle、miterLimit）は SWF 8 から。名前は大文字と小文字を区別する。
     lineStyle: (self, [width, rgb, alpha, pixelHinting, noScale, capsStyle, jointStyle, miterLimit]) => {
       const word = (v) => (v === undefined ? undefined : toStr(vm, v));
-      self.clip.drawing().lineStyle(width === undefined ? undefined : num(width) * 20, color(vm, rgb, alpha), lineOptions({
+      self.clip.drawing().lineStyle(width === undefined ? undefined : Math.trunc(num(width)) * 20, color(vm, rgb, alpha), lineOptions({
         pixelHinting: pixelHinting === undefined ? false : toBool(vm, pixelHinting), scaleMode: word(noScale), caps: word(capsStyle), joints: word(jointStyle), miterLimit: miterLimit === undefined ? 3 : toNumber(vm, miterLimit),
       }));
     },

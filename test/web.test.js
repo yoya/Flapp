@@ -550,6 +550,19 @@ test('枠: 片方しか決まっていなければ、ステージの大きさの
   assert.deepEqual([el.movie.viewport, el.movie.scaleMode, canvas.style.position], [null, 'showAll', '']);
 });
 
+test('ページの幅に収めて縮むときは、見える大きさの細かさで描く', async (t) => {
+  let shown = '120px';
+  const { el, canvas, resize } = await framed(t, {}, { width: 0, height: 0 });
+  globalThis.getComputedStyle = () => ({ paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px', width: shown });
+  const size = () => { resize(0, 0); return [canvas.width, canvas.height, canvas.style.width]; };
+  assert.deepEqual(size(), [120, 80, '240px']);
+  shown = '60px';
+  assert.deepEqual(size(), [60, 40, '240px']);
+  shown = 'auto'; // 表示されていない
+  assert.deepEqual(size(), [240, 160, '240px']);
+  assert.equal(el.movie.stageSize().width, 240); // スクリプトから見える大きさは変わらない
+});
+
 test('枠: 全画面から出ると、枠の大きさに戻る。隠れている間は、大きさを変えない', async (t) => {
   const { el, resize } = await framed(t, {}, { width: 400, height: 300 });
   const { movie } = el;

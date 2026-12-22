@@ -125,7 +125,7 @@ The size is the SWF's stage size. When the page sets both the width and the heig
   Scripts can change it with `Stage.scaleMode` and `Stage.align`.
 - The scripts of the first frame already see the size of the box. When the box changes, `resize` (`onResize`) arrives and `stageWidth` and so on change only with `noScale`.
 - When only the width or only the height is set, when `height: 100%` is used in a parent without a definite height, or when there is only `min-height`, it is not treated as a box
-  and the SWF is shown at the stage size (shrunk with its ratio kept if it is too wide).
+  and the SWF is shown at the stage size (shrunk with its ratio kept if it is too wide; it is drawn at the smaller size, not drawn and then shrunk).
 - Leaving full screen returns to the size of the box.
 - The placement for `scale` and `salign` is calculated in the same way as what was measured in full screen on the real player. How they behave as HTML attributes has not been
   checked against the browser plug-in.
@@ -238,6 +238,25 @@ A SWF on the same site can be opened by URL, as in `?src=../test/fixtures/button
 - Link state styles such as `a:hover` (`StyleSheet` can be attached with `TextField.styleSheet` in both AS2 and AS3)
 - Among 3D transforms: filters, blend modes, masks, `scrollRect`, and 9-slice scaling inside a 3D subtree; `getBounds` of 3D objects; and `Matrix3D.pointAt` (not the same values as the real player)
 - `ShaderFilter`. `BitmapData`'s `perlinNoise` and `pixelDissolve` do not give the same values, because their random sequences differ from the real player. The blur-type `applyFilter` results differ slightly from the real player in the semi-transparent values outside the edges
+
+# Drawing at different sizes
+
+Shapes, lines, and text are moved to the coordinates of the screen's pixels first, and drawn there. The finished picture is not scaled afterwards, so it stays
+sharp at any size (only above 4K is it drawn coarser and enlarged). The rules were taken from the real player's screen at different window sizes and ratios.
+
+- **Line width**: Lines get thicker with the stage. The exceptions are hairlines of width 0 (always 1 pixel) and lines set not to scale (`LineScaleMode.NONE`).
+- **Steps of the width**: Widths are rounded to steps of 0.5 screen pixels (at least 1 pixel). Lines with `pixelHinting` are rounded down to whole pixels.
+  Hairlines, lines with `pixelHinting`, and lines of exactly 1, 2, or 3 pixels are moved to pixel boundaries so that their edges stay sharp.
+- **Fractional widths in `lineStyle`**: AS2 drops the fraction, and AS3 rounds to the nearest integer (halves go to the even one). This also shows in `getBounds`.
+- **Different horizontal and vertical scales (`exactFit`)**: The blur and distance of filters and the corners of 9-slice scaling stretch separately in each
+  direction. Text in device fonts takes its size from the vertical scale and is not stretched horizontally (the same applies when the `scaleX` and `scaleY` of a
+  `TextField` differ).
+
+What still differs from the real player:
+
+- The real player does not show a rotated, skewed, or mirrored `TextField` with a device font, border included, but Flapp shows it.
+- In SWFs of version 7 or earlier, the pixel boundaries of bitmaps drawn without smoothing can be off by one pixel at some scales.
+- The edges of slanted lines and curves are blended slightly differently.
 
 # Comparison with the real player
 

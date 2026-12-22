@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Movie } from '../src/player/movie.js';
 import { placeStage } from '../src/player/view.js';
+import { deviceStroke } from '../src/render/canvas.js';
 import { realTrace } from './helpers.js';
 
 const SCREEN = { width: 1728, height: 1117, ratio: 2 };
@@ -153,4 +154,16 @@ test('枠の大きさと置き方を渡すと、最初のフレームのスク�
   movie.setFullscreen(true, SCREEN);
   movie.setFullscreen(false);
   assert.deepEqual([movie.displayState, movie.viewport], ['normal', { ...FRAME, width: 500 }]);
+});
+
+test('線の太さ: 大きさを変えた実機と同じ刻みで、装置の画素に合わせる', () => {
+  // [倍率を掛けた太さ, 実機の太さ]
+  for (const [raw, width] of [[0, 1], [0.7, 1], [1.3, 1], [1.4, 1.5], [2.1, 2], [2.6, 2.5], [2.8, 2.5], [3.25, 3], [3.4, 3.5], [3.9, 4], [5, 5], [6.8, 6.5], [10.4, 10.5], [14.3, 14], [16.9, 17]]) {
+    assert.equal(deviceStroke(raw).width, width, String(raw));
+  }
+  for (const [raw, width] of [[1.4, 1], [2.6, 2], [2.8, 2], [5.2, 5], [15.6, 15]]) assert.equal(deviceStroke(raw, true).width, width, `pixelHinting ${raw}`);
+  // 点の寄せ方: 極細線と、ちょうど 1〜3 画素の線だけ
+  assert.deepEqual([[0, 20.8], [1, 16], [2, 36.6], [2, 177.3], [3, 57.3]].map(([raw, v]) => deviceStroke(raw).snap(v)), [20.5, 16.5, 37, 177, 57.5]);
+  assert.deepEqual([1.3, 2.6, 4, 5].map((raw) => deviceStroke(raw).snap(46.8)), [46.8, 46.8, 46.8, 46.8]);
+  assert.deepEqual([deviceStroke(2.6, true).snap(72.8), deviceStroke(5.2, true).snap(150.8)], [73, 150.5]);
 });

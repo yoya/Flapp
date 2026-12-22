@@ -557,6 +557,11 @@ export function installFlash(vm, movie, types) {
     return { r: (n >> 16) & 0xff, g: (n >> 8) & 0xff, b: n & 0xff, a: Math.round(Math.min(Math.max(a, 0), 1) * 255) };
   };
   // new Graphics() で直接作ったもの（描き先が無い）への描画は、何もしない。
+  // 線の太さ（px）を twips にする。整数に丸める（ちょうど半分なら偶数へ。実機の画面で確認。0.5 は極細線になる）。
+  const strokeWidth = (w) => {
+    const v = Math.min(Math.max(w, 0), 255), low = Math.floor(v);
+    return (v - low === 0.5 ? low + (low % 2) : Math.round(v)) * 20;
+  };
   const nowhere = { clear() {}, lineStyle() {}, lineGradient() {}, beginFill() {}, beginStyle() {}, endFill() {}, moveTo() {}, lineTo() {}, curveTo() {}, cubicTo() {}, setWinding() {}, fillStyle() { return null; }, fillTriangle() {} };
   const G = (self) => self.display?.drawing?.() ?? nowhere;
   // 楕円は、実機と同じく 8 本の 2 次ベジェ曲線で描く。
@@ -665,7 +670,7 @@ export function installFlash(vm, movie, types) {
       lineStyle: (self, [thickness, color = 0, alpha, pixelHinting, scaleMode, caps, joints, miterLimit]) => {
         const w = thickness === undefined ? NaN : num(thickness);
         const word = (v) => (v === undefined || v === null ? undefined : str(v));
-        G(self).lineStyle(Number.isNaN(w) ? undefined : Math.min(Math.max(w, 0), 255) * 20, rgba(color, alpha), lineOptions({
+        G(self).lineStyle(Number.isNaN(w) ? undefined : strokeWidth(w), rgba(color, alpha), lineOptions({
           pixelHinting: pixelHinting === undefined ? false : vm.toBoolean(pixelHinting), scaleMode: word(scaleMode), caps: word(caps), joints: word(joints), miterLimit: miterLimit === undefined ? 3 : num(miterLimit),
         }));
       },
@@ -744,7 +749,7 @@ export function installFlash(vm, movie, types) {
             const w = num(get(item, 'thickness'));
             if (Number.isNaN(w)) { g.lineStyle(undefined); continue; }
             const fill = get(item, 'fill'), style = fillStyle(fill);
-            g.lineStyle(Math.min(Math.max(w, 0), 255) * 20, style?.type === 'solid' ? style.color : rgba(0, 1), lineOptions({
+            g.lineStyle(strokeWidth(w), style?.type === 'solid' ? style.color : rgba(0, 1), lineOptions({
               pixelHinting: vm.toBoolean(get(item, 'pixelHinting')), scaleMode: str(get(item, 'scaleMode')), caps: str(get(item, 'caps')), joints: str(get(item, 'joints')), miterLimit: num(get(item, 'miterLimit')),
             }));
             if (style && style.type !== 'solid') g.lineGradient(style);

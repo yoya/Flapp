@@ -92,6 +92,21 @@ function directionOf(text) {
   return strong && RTL.test(strong[0]) ? 'rtl' : 'ltr';
 }
 
+/**
+ * 線の太さ（デバイスピクセル）と、点の座標の寄せ方。大きさを変えた実機の画面から求めた規則:
+ *  - 1 以下は 1 画素（極細線）。
+ *  - pixelHinting は、太さを整数に切り捨てる。
+ *  - この 2 つと、ちょうど 1・2・3 画素の線は、縁が画素の境界に乗るように、点を寄せる（奇数なら画素の中央、偶数なら画素の境界）。
+ *  - ほかは 0.5 刻みで、端数はおよそ 0.35 以上で切り上がる。点は寄せない。
+ */
+export function deviceStroke(raw, hinted = false) {
+  const whole = Math.max(1, Math.floor(raw + 0.01));
+  if (raw < 1 || hinted || (whole <= 3 && Math.abs(raw - whole) < 0.01)) {
+    return { width: whole, snap: whole % 2 ? (v) => Math.floor(v + 1e-6) + 0.5 : Math.round };
+  }
+  return { width: Math.floor(raw * 2 + 0.3) / 2, snap: (v) => v };
+}
+
 const resetTransform = (ctx) => ctx.setTransform(1, 0, 0, 1, 0, 0);
 const domToMatrix = (m) => ({ a: m.a, b: m.b, c: m.c, d: m.d, tx: m.e, ty: m.f });
 
@@ -195,7 +210,7 @@ export class CanvasRenderer {
     this.movie = movie;
     const view = movie.view(); // 表示領域の中での、ステージの置き方
     const sx = view.a * scale, sy = view.d * scale;
-    this.scale = sx === sy ? sx : Math.sqrt(sx * sy); // フィルタの大きさなどは、ステージと一緒に拡大する
+    this.scale = { x: sx, y: sy }; // フィルタの大きさは、ステージと一緒に、縦横別に拡大する（実機の画面で確認）
     const twipsToPixels = { a: sx / 20, b: 0, c: 0, d: sy / 20, tx: view.tx * scale - (xmin * sx) / 20, ty: view.ty * scale - (ymin * sy) / 20 };
     this.base = twipsToPixels;
     this.w3 = null; // 3D の部分木を描いている間の、親のワールドの 3D の行列（px）
@@ -221,7 +236,7 @@ export class CanvasRenderer {
    */
   #rasterize(movie, d, m, width, height) {
     const sub = new CanvasRenderer(new OffscreenCanvas(width, height));
-    Object.assign(sub, { movie, scale: 1, compiled: this.compiled, sliced: this.sliced, bitmaps: this.bitmaps, tinted: this.tinted, padded: this.padded, blended: this.blended, decoding: this.decoding, decodes: this.decodes });
+    Object.assign(sub, { movie, scale: { x: 1, y: 1 }, compiled: this.compiled, sliced: this.sliced, bitmaps: this.bitmaps, tinted: this.tinted, padded: this.padded, blended: this.blended, decoding: this.decoding, decodes: this.decodes });
     sub.base = { a: m.a / 20, b: m.b / 20, c: m.c / 20, d: m.d / 20, tx: m.tx, ty: m.ty };
     sub.#drawContent(sub.ctx, d, sub.base, IDENTITY_CX, false);
     return sub.ctx.getImageData(0, 0, width, height).data;
@@ -354,9 +369,9 @@ export class CanvasRenderer {
       const g9 = child.scale9Grid;
       const grid = g9 ? { xmin: g9.x * 20, xmax: (g9.x + g9.width) * 20, ymin: g9.y * 20, ymax: (g9.y + g9.height) * 20 } : child.character?.scalingGrid;
       const box = grid && child.bounds(IDENTITY);
-      const unit = Math.hypot(this.base.a, this.base.b);
-      const sx = Math.hypot(m.a, m.b) / unit;
-      const sy = Math.hypot(m.c, m.d) / unit;
+      // 分割はステージの座標で行う。ステージの縦横の倍率が違うとき（exactFit）は、角もその比で伸びる（実機の画面で確認）。
+      const sx = Math.hypot(m.a, m.b) / Math.hypot(this.base.a, this.base.b);
+      const sy = Math.hypot(m.c, m.d) / Math.hypot(this.base.c, this.base.d);
       if (box && sx > 0 && sy > 0 && m.b === 0 && m.c === 0) {
         // 1 つの軸の写像: 範囲 lo..hi を、枠 a..b で 3 つに分ける。s は倍率。
         const axis = (lo, hi, a, b, s) => {
@@ -722,14 +737,17 @@ export class CanvasRenderer {
     if (style.noHScale && style.noVScale) objectScale = 1 / 20;
     else if (style.noVScale) objectScale = Math.hypot(m.a, m.b);
     else if (style.noHScale) objectScale = Math.hypot(m.c, m.d);
-    // 実機に合わせる: 線幅は最小 1 デバイスピクセル。幅がデバイスピクセルの奇数のときは、
-    // 縁が画素の境界に乗るよう半ピクセルずらす（2 倍解像度の実機の画面で確認した規則）。
-    const width = Math.max(style.width * objectScale, 1);
-    const rounded = Math.round(width);
-    const snap = Math.abs(width - rounded) < 0.01 && rounded % 2 === 1 ? 0.5 : 0;
-    const d = { ...m, tx: m.tx + snap, ty: m.ty + snap };
+    const { width, snap } = deviceStroke(style.width * objectScale, style.pixelHinting);
     const path = new Path2D();
-    path.addPath(op.path2d, domMatrix(d));
+    const points = []; // 部分パスごとの、デバイス座標の点の列
+    for (const cmd of op.path) {
+      if (cmd[0] === 'Z') { path.closePath(); points.at(-1).closed = true; continue; }
+      const at = [];
+      for (let i = 1; i < cmd.length; i += 2) at.push([snap(m.a * cmd[i] + m.c * cmd[i + 1] + m.tx), snap(m.b * cmd[i] + m.d * cmd[i + 1] + m.ty)]);
+      if (cmd[0] === 'M') { path.moveTo(...at[0]); points.push([]); } else if (cmd[0] === 'L') path.lineTo(...at[0]);
+      else path.quadraticCurveTo(...at[0], ...at[1]);
+      points.at(-1).push(...at);
+    }
     // グラデーションとビットマップの線は、線の形を別のレイヤーに描いてから、その形の中を塗る。
     const fill = style.fill && style.fill.type !== 'solid' ? style.fill : null;
     const space = fill && domMatrix(fill.matrix);
@@ -750,31 +768,23 @@ export class CanvasRenderer {
       // 始端と終端でキャップが違う線: キャップなしで描いてから、閉じていない部分パスの両端にキャップを足す（実機で確認）。
       target.lineCap = 'butt';
       target.stroke(path);
-      const subpaths = [];
-      for (const cmd of op.path) {
-        if (cmd[0] === 'Z') subpaths.at(-1).closed = true;
-        else {
-          if (cmd[0] === 'M') subpaths.push({ points: [], closed: false });
-          for (let i = 1; i < cmd.length; i += 2) subpaths.at(-1).points.push([d.a * cmd[i] + d.c * cmd[i + 1] + d.tx, d.b * cmd[i] + d.d * cmd[i + 1] + d.ty]);
-        }
-      }
-      for (const { points, closed } of subpaths) {
-        if (closed) continue;
-        for (const [cap, end, step] of [[style.startCap, 0, 1], [style.endCap, points.length - 1, -1]]) {
+      for (const sub of points) {
+        if (sub.closed) continue;
+        for (const [cap, end, step] of [[style.startCap, 0, 1], [style.endCap, sub.length - 1, -1]]) {
           if (cap === 'butt') continue;
-          const [x, y] = points[end];
+          const [x, y] = sub[end];
           let i = end + step;
-          while (points[i] && points[i][0] === x && points[i][1] === y) i += step;
-          if (cap === 'round' || !points[i]) {
+          while (sub[i] && sub[i][0] === x && sub[i][1] === y) i += step;
+          if (cap === 'round' || !sub[i]) {
             target.beginPath();
             target.arc(x, y, width / 2, 0, Math.PI * 2);
             if (cap === 'round') target.fill();
             continue;
           }
           // 四角: 端から外向きに、線幅の半分だけ延ばす。
-          const len = Math.hypot(x - points[i][0], y - points[i][1]);
-          const ux = ((x - points[i][0]) / len) * (width / 2);
-          const uy = ((y - points[i][1]) / len) * (width / 2);
+          const len = Math.hypot(x - sub[i][0], y - sub[i][1]);
+          const ux = ((x - sub[i][0]) / len) * (width / 2);
+          const uy = ((y - sub[i][1]) / len) * (width / 2);
           target.beginPath();
           target.moveTo(x - uy, y + ux);
           target.lineTo(x - uy + ux, y + ux + uy);
@@ -808,8 +818,15 @@ export class CanvasRenderer {
   // 文字の大きさは、画面の画素で整数に丸めて描く（ちょうど半分なら偶数へ）。実機の BitmapData.draw で、縮めて描いた文字の幅が、丸めた大きさの幅と一致した
   // （18px を 0.8 倍 → 14px、0.75 倍 → 14px、1.25 倍 → 22px、1.37 倍 → 25px）。
   #text(ctx, op, m, cx) {
-    ctx.setTransform(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    // 縦横の倍率が違っても、字は縦の倍率のまま伸び縮みしない。動くのは、行の始まりの位置と枠の幅だけ（実機の画面で確認）。
+    // 回転や傾きがあるときは、行列のとおりに描く（実機は、そのような端末のフォントの文字を描かない）。
     const scale = Math.hypot(m.c, m.d);
+    if (m.b === 0 && m.c === 0 && m.a !== 0 && m.d !== 0 && Math.abs(m.a) !== Math.abs(m.d)) {
+      const k = Math.abs(m.a / m.d);
+      m = { ...m, a: m.a / k };
+      op = { ...op, x: op.x * k, width: op.width * k };
+    }
+    ctx.setTransform(m.a, m.b, m.c, m.d, m.tx, m.ty);
     const font = (r) => {
       const px = r.size * scale, low = Math.floor(px);
       const snapped = Math.abs(px - low - 0.5) < 1e-6 ? low + (low % 2) : Math.round(px);
@@ -905,8 +922,8 @@ export class CanvasRenderer {
    */
   #blendRight(ctx, image) {
     const t = ctx.getTransform();
-    const z = Math.round(t.a), zoom = Math.round(t.a / this.scale);
-    if (t.b !== 0 || t.c !== 0 || z < 2 || Math.abs(t.a - z) > 1e-4 || zoom < 1 || Math.abs(t.a / this.scale - zoom) > 1e-4) return null;
+    const z = Math.round(t.a), zoom = Math.round(t.a / this.scale.x);
+    if (t.b !== 0 || t.c !== 0 || z < 2 || Math.abs(t.a - z) > 1e-4 || zoom < 1 || Math.abs(t.a / this.scale.x - zoom) > 1e-4) return null;
     const { width: w, height: h } = image;
     if (w * z * h > MAX_BLENDED_PIXELS) return null;
     const cached = this.blended.get(image);

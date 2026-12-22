@@ -6,11 +6,12 @@
  * @param {number} width
  * @param {number} height
  * @param {object[]} filters        parsePlaceObject の filters
- * @param {number} scale            ステージ 1px あたりのデバイスピクセル数（ぼかし量と距離に掛かる）
+ * @param {number | { x: number, y: number }} scale  ステージ 1px あたりのデバイスピクセル数（ぼかし量と距離に、縦横別に掛かる）
  * @param {object} [area]           フィルタを掛ける表示オブジェクトの外接矩形 { x0, y0, x1, y1 }（デバイスピクセル。変位マップが使う）
  * @returns {{ rgba: Uint8ClampedArray, unsupported: string[] }}
  */
 export function applyFilters(rgba, width, height, filters, scale, area = null) {
+  if (typeof scale === 'number') scale = { x: scale, y: scale };
   const n = width * height;
   // 計算は乗算済みアルファの浮動小数で行う。
   let px = new Float32Array(n * 4);
@@ -25,7 +26,7 @@ export function applyFilters(rgba, width, height, filters, scale, area = null) {
   const unsupported = [];
   for (const f of filters) {
     if (f.type === 'blur') {
-      boxBlur(px, width, height, 4, blurSize(f.blurX, scale), blurSize(f.blurY, scale), f.passes);
+      boxBlur(px, width, height, 4, blurSize(f.blurX, scale.x), blurSize(f.blurY, scale.y), f.passes);
     } else if (f.type === 'dropShadow' || f.type === 'glow') {
       px = shadow(px, width, height, f, scale);
     } else if (f.type === 'bevel' || f.type === 'gradientBevel' || f.type === 'gradientGlow') {
@@ -111,12 +112,12 @@ function shifted(alpha, width, height, dx, dy, outside = 0) {
 // 影と光彩。元の絵のアルファをずらしてぼかし、指定の色を付けて元の絵と合成する。
 function shadow(px, width, height, f, scale) {
   const n = width * height;
-  const dx = f.type === 'dropShadow' ? Math.round(Math.cos(f.angle) * f.distance * scale) : 0;
-  const dy = f.type === 'dropShadow' ? Math.round(Math.sin(f.angle) * f.distance * scale) : 0;
+  const dx = f.type === 'dropShadow' ? Math.round(Math.cos(f.angle) * f.distance * scale.x) : 0;
+  const dy = f.type === 'dropShadow' ? Math.round(Math.sin(f.angle) * f.distance * scale.y) : 0;
   const source = new Float32Array(n);
   for (let i = 0; i < n; i++) source[i] = f.inner ? 255 - px[i * 4 + 3] : px[i * 4 + 3]; // 内側の影は「絵の無いところ」から落ちる
   const alpha = shifted(source, width, height, dx, dy, f.inner ? 255 : 0);
-  boxBlur(alpha, width, height, 1, blurSize(f.blurX, scale), blurSize(f.blurY, scale), f.passes);
+  boxBlur(alpha, width, height, 1, blurSize(f.blurX, scale.x), blurSize(f.blurY, scale.y), f.passes);
 
   const { r, g, b } = f.color;
   const colorAlpha = f.color.a / 255;
@@ -167,11 +168,11 @@ function gradientTable(colors) {
 // （内側でも反転しない）の位置で色を引く。内側は絵の中にだけ、外側は絵の外にだけ出る。onTop（full）はどちらにも出て、絵の上に重なる。
 function bevel(px, width, height, f, scale) {
   const n = width * height;
-  const dx = Math.round(Math.cos(f.angle) * f.distance * scale);
-  const dy = Math.round(Math.sin(f.angle) * f.distance * scale);
+  const dx = Math.round(Math.cos(f.angle) * f.distance * scale.x);
+  const dy = Math.round(Math.sin(f.angle) * f.distance * scale.y);
   const alpha = new Float32Array(n);
   for (let i = 0; i < n; i++) alpha[i] = px[i * 4 + 3];
-  boxBlur(alpha, width, height, 1, blurSize(f.blurX, scale), blurSize(f.blurY, scale), f.passes);
+  boxBlur(alpha, width, height, 1, blurSize(f.blurX, scale.x), blurSize(f.blurY, scale.y), f.passes);
   const table = f.colors ? gradientTable(f.colors) : null;
   const lit = shifted(alpha, width, height, dx, dy); // 角度の逆向きから引いたアルファ
   const dark = f.type === 'gradientGlow' ? null : shifted(alpha, width, height, -dx, -dy);
@@ -279,19 +280,19 @@ function displacement(px, width, height, f, scale, area) {
   const bw = x1 - x0, bh = y1 - y0;
   if (bw <= 0 || bh <= 0) return px;
   const grow = f.mode === 'color';
-  const gx = grow ? Math.round((Math.abs(f.scaleX) / 2) * scale) : 0, gy = grow ? Math.round((Math.abs(f.scaleY) / 2) * scale) : 0;
+  const gx = grow ? Math.round((Math.abs(f.scaleX) / 2) * scale.x) : 0, gy = grow ? Math.round((Math.abs(f.scaleY) / 2) * scale.y) : 0;
   const a = f.color.a;
   const color = [f.color.r * (a / 255), f.color.g * (a / 255), f.color.b * (a / 255), a];
   for (let y = Math.max(0, y0 - gy); y < Math.min(height, y1 + gy); y++) {
     for (let x = Math.max(0, x0 - gx); x < Math.min(width, x1 + gx); x++) {
-      const mx = Math.floor((x - area.x0 + 0.5) / scale - f.point.x), my = Math.floor((y - area.y0 + 0.5) / scale - f.point.y);
+      const mx = Math.floor((x - area.x0 + 0.5) / scale.x - f.point.x), my = Math.floor((y - area.y0 + 0.5) / scale.y - f.point.y);
       let dx = 0, dy = 0;
       if (mx >= 0 && my >= 0 && mx < map.width && my < map.height) {
         const i = (my * map.width + mx) * 4;
         if (cx >= 0) dx = ((map.rgba[i + cx] - 128) * f.scaleX) / 256;
         if (cy >= 0) dy = ((map.rgba[i + cy] - 128) * f.scaleY) / 256;
       }
-      let sx = x + Math.round(dx) * scale, sy = y + Math.round(dy) * scale;
+      let sx = x + Math.round(dx) * scale.x, sy = y + Math.round(dy) * scale.y;
       const o = (y * width + x) * 4;
       if (sx < x0 || sx >= x1 || sy < y0 || sy >= y1) {
         if (f.mode === 'ignore') continue;

@@ -58,6 +58,11 @@ test('影: ずらして色を付け、元の絵の下に置く', () => {
   // 倍率 2 では距離も 2 倍
   out = applyFilters(src, 4, 3, [shadow], 2).rgba;
   assert.deepEqual(at(out, 4, 3, 1), [0, 0, 0, 255]);
+  // 縦横で倍率が違えば、距離も別々に伸びる（ステージの exactFit）
+  out = applyFilters(src, 4, 3, [shadow], { x: 2, y: 1 }).rgba;
+  assert.deepEqual([at(out, 4, 3, 1), at(out, 4, 2, 1)], [[0, 0, 0, 255], [0, 0, 0, 0]]);
+  out = applyFilters(src, 4, 3, [shadow], { x: 1, y: 2 }).rgba;
+  assert.deepEqual([at(out, 4, 3, 1), at(out, 4, 2, 1)], [[0, 0, 0, 0], [0, 0, 0, 255]]);
   // 角度 90 度は下向き
   out = applyFilters(src, 4, 3, [{ ...shadow, angle: Math.PI / 2 }], 1).rgba;
   assert.deepEqual(at(out, 4, 1, 2), [0, 0, 0, 255]);
