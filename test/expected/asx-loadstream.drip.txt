@@ -1,0 +1,18 @@
+enterFrame cur=0 loaded=1/1 bytes=0/0
+start cur=0 loaded=-1/0 bytes=0/-1
+progress 343/505 cur=0 loaded=0/4 bytes=343/505
+  kid script 1 cur=1 loaded=0/4 bytes=343/505
+enterFrame cur=1 loaded=0/4 bytes=343/505
+progress 396/505 cur=1 loaded=1/4 bytes=396/505
+  kid script 2 cur=2 loaded=1/4 bytes=396/505
+enterFrame cur=2 loaded=1/4 bytes=396/505
+progress 449/505 cur=2 loaded=2/4 bytes=449/505
+  kid script 3 cur=3 loaded=2/4 bytes=449/505
+enterFrame cur=3 loaded=2/4 bytes=449/505
+progress 503/505 cur=3 loaded=3/4 bytes=503/505
+  kid script 4 cur=4 loaded=3/4 bytes=503/505
+enterFrame cur=4 loaded=3/4 bytes=503/505
+progress 505/505 cur=4 loaded=4/4 bytes=505/505
+complete 200 cur=4 loaded=4/4 bytes=505/505
+enterFrame cur=4 loaded=4/4 bytes=505/505
+init cur=4 loaded=4/4 bytes=505/505

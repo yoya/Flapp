@@ -1,0 +1,24 @@
+enterFrame bytes=0/0 null
+open bytes=0/0 null
+progress bytes=0/1480 null
+progress bytes=1472/1480 null
+enterFrame bytes=1472/1480 null
+  kid constructor cur=1 loaded=1/4 parent=null stage=false
+  kid added cur=1 loaded=1/4 parent=null stage=false
+  kid added cur=1 loaded=1/4 parent=[object Loader] stage=true
+  kid addedToStage cur=1 loaded=1/4 parent=[object Loader] stage=true
+  kid script 1 cur=1 loaded=1/4 parent=[object Loader] stage=true
+init bytes=1472/1480 cur=1 loaded=1
+enterFrame bytes=1472/1480 cur=1 loaded=1
+progress bytes=1474/1480 cur=1 loaded=2
+enterFrame bytes=1474/1480 cur=2 loaded=2
+  kid script 2 cur=2 loaded=2/4 parent=[object Loader] stage=true
+progress bytes=1476/1480 cur=2 loaded=3
+enterFrame bytes=1476/1480 cur=3 loaded=3
+  kid script 3 cur=3 loaded=3/4 parent=[object Loader] stage=true
+progress bytes=1478/1480 cur=3 loaded=4
+enterFrame bytes=1478/1480 cur=4 loaded=4
+  kid script 4 cur=4 loaded=4/4 parent=[object Loader] stage=true
+progress bytes=1480/1480 cur=4 loaded=4
+complete bytes=1480/1480 cur=4 loaded=4
+enterFrame bytes=1480/1480 cur=4 loaded=4

@@ -232,7 +232,7 @@ export function installNet(vm, movie) {
     getters: {
       url: (self) => (info(self).root ? movie.url ?? '' : info(self).url ?? null), loaderURL: () => movie.url ?? '',
       // 大きさは、圧縮された SWF でも、ファイルそのものの大きさ（AS1 / AS2 の getBytesTotal は展開後の大きさ。実機で確認）。
-      bytesLoaded: (self) => (info(self).root ? movie.loadedSize : info(self).size ?? 0), bytesTotal: (self) => (info(self).root ? movie.fileSize : info(self).size ?? 0),
+      bytesLoaded: (self) => (info(self).root ? movie.loadedSize : info(self).size ?? 0), bytesTotal: (self) => (info(self).root ? movie.fileSize : info(self).total ?? 0),
       width: (self) => ready(self, info(self).root ? stageSize('x') : info(self).width), height: (self) => ready(self, info(self).root ? stageSize('y') : info(self).height),
       frameRate: (self) => swfOnly(self, (swf) => swf.frameRate), swfVersion: (self) => swfOnly(self, (swf) => swf.version),
       actionScriptVersion: (self) => swfOnly(self, (swf) => swf.actionScriptVersion),
@@ -276,59 +276,119 @@ export function installNet(vm, movie) {
     const content = self.content;
     if (!content) return;
     self.content = null;
+    if (self.feed?.loading) renew(self); // 届いている途中なら、残りは受け取らない
     if (content.display?.parent === self.display) vm.callProperty(self, vm.keyName('removeChild'), [content]);
     const inf = info(contentInfo(self));
-    Object.assign(inf, { done: false, content: null, url: null, size: 0, contentType: null, swf: null, width: 0, height: 0 });
+    Object.assign(inf, { done: false, content: null, url: null, size: 0, total: 0, contentType: null, swf: null, width: 0, height: 0 });
     if (notify) display.dispatch(contentInfo(self), vm.construct(c.Event, ['unload']));
   };
   let warnedAVM1 = false;
-  // 読み込んだバイト列（読めなければ null）を、中身にして Loader の子にする。
-  const receive = (self, id, url, bytes) => {
-    if (self.loadId !== id) return; // 待っている間に、別の読み込みや close があった
+  // 読み込んだ SWF のルートを、文書クラス（無ければ MovieClip）のオブジェクトとして作る。AS1 / AS2 の SWF は、スクリプトを動かさずに表示だけする。
+  const rootOf = (content, target, url) => {
+    const lib = content.library;
+    let klass = c.MovieClip;
+    if (lib.isAS3) {
+      movie.enterDefinitions(lib.timeline, 1); // 文書クラスが要る
+      const name = lib.symbolClasses.get(0);
+      klass = (name && vm.classByName(name)) || c.MovieClip;
+    } else if (!warnedAVM1) {
+      warnedAVM1 = true;
+      movie.warn(`${url}: the scripts of an ActionScript 1/2 movie loaded by Loader do not run`);
+    }
+    display.nextCharacter = content.character;
+    display.nextLoadedInfo = target;
+    const obj = vm.construct(klass, []);
+    display.nextCharacter = null;
+    display.nextLoadedInfo = null;
+    return obj;
+  };
+  const adopt = (self, target, obj) => {
+    obj.display.loadedInfo = target;
+    self.content = obj;
+    Object.assign(info(target), { content: obj, done: true });
+    vm.callProperty(self, vm.keyName('addChild'), [obj]);
+  };
+  const progress = (target, loaded, total) => {
+    Object.assign(info(target), { size: loaded, total });
+    display.dispatch(target, vm.construct(c.ProgressEvent, ['progress', false, false, loaded, total]));
+  };
+  // 受け取った中身（{ body, size } かバイト列。読めなければ null）を、Loader の子にする。
+  // SWF は、受け取りながら再生する。順序は実機のとおり: open、progress（0）、届くたびに progress。1 フレーム目が揃うと、enterFrame の後に
+  // ルートを作り、そのスクリプトの後に init。全部届くと complete（途中で切れると ioError）。
+  const receive = (self, id, url, found) => {
+    if (self.loadId !== id) { // 待っている間に、別の読み込みや close があった
+      found?.body?.cancel?.();
+      return undefined;
+    }
     const target = contentInfo(self);
-    if (!bytes) return ioError(target, url, 2035, `URL Not Found. URL: ${url}`);
-    movie.loadContent(bytes, display.later, (content) => {
-      if (self.loadId !== id) return;
+    const current = () => self.loadId === id;
+    if (!found) return ioError(target, url, 2035, `URL Not Found. URL: ${url}`);
+    const image = (content) => {
+      if (!current()) return undefined;
       if (!content) return ioError(target, url, 2124, `Loaded file is an unknown type. URL: ${url}`);
-      const inf = info(target);
-      Object.assign(inf, { url, size: bytes.length });
+      const { width, height, encoded } = content.bitmap;
+      info(target).url = url;
       display.dispatch(target, vm.construct(c.Event, ['open']));
-      display.dispatch(target, vm.construct(c.ProgressEvent, ['progress', false, false, bytes.length, bytes.length]));
-      let obj;
-      if (content.bitmap) {
-        const { width, height, encoded } = content.bitmap;
-        Object.assign(inf, { width, height, contentType: encoded.type, swf: null });
-        obj = display.loadedBitmap(content.bitmap);
-      } else {
-        const lib = content.library;
-        const { frameSize } = lib;
-        Object.assign(inf, {
-          width: (frameSize.xmax - frameSize.xmin) / 20, height: (frameSize.ymax - frameSize.ymin) / 20, contentType: 'application/x-shockwave-flash',
-          swf: { version: lib.version, frameRate: lib.frameRate, actionScriptVersion: lib.isAS3 ? 3 : 2 },
-        });
-        // ルートは、文書クラス（無ければ MovieClip）のオブジェクトとして作る。AS1 / AS2 の SWF は、スクリプトを動かさずに表示だけする。
-        let klass = c.MovieClip;
-        if (lib.isAS3) {
-          movie.enterDefinitions(content.character.timeline, 1); // 文書クラスが要る
-          const name = lib.symbolClasses.get(0);
-          klass = (name && vm.classByName(name)) || c.MovieClip;
-        } else if (!warnedAVM1) {
-          warnedAVM1 = true;
-          movie.warn(`${url}: the scripts of an ActionScript 1/2 movie loaded by Loader do not run`);
-        }
-        display.nextCharacter = content.character;
-        display.nextLoadedInfo = target;
-        obj = vm.construct(klass, []);
-        display.nextCharacter = null;
-        display.nextLoadedInfo = null;
-      }
-      obj.display.loadedInfo = target;
-      self.content = obj;
-      Object.assign(inf, { content: obj, done: true });
-      vm.callProperty(self, vm.keyName('addChild'), [obj]);
+      progress(target, content.size, content.size);
+      Object.assign(info(target), { width, height, contentType: encoded.type, swf: null });
+      adopt(self, target, display.loadedBitmap(content.bitmap));
       display.dispatch(target, vm.construct(c.Event, ['init']));
       display.dispatch(target, vm.construct(c.Event, ['complete']));
-    });
+      return undefined;
+    };
+    const total = found.body ? found.size ?? 0 : found.length;
+    let state = null; // null → 'open' → 'arrived'（1 フレーム目が揃った）→ 'ready'（init を届けた）
+    const finish = (feed) => {
+      if (feed.error) display.dispatch(target, vm.construct(c.IOErrorEvent, ['ioError', false, false, `Error #2036: Load Never Completed. URL: ${url}`, 2036]));
+      else display.dispatch(target, vm.construct(c.Event, ['complete']));
+    };
+    const notify = (feed) => {
+      if (!current()) return feed.cancel();
+      if (!feed.header && !feed.loading) return ioError(target, url, 2124, `Loaded file is an unknown type. URL: ${url}`);
+      const inf = info(target);
+      if (!state) {
+        state = 'open';
+        inf.url = url;
+        display.dispatch(target, vm.construct(c.Event, ['open']));
+        progress(target, 0, total);
+      }
+      if (current() && feed.loadedSize !== inf.size) progress(target, feed.loadedSize, total);
+      if (!current()) return feed.cancel();
+      if (state === 'open' && feed.content) {
+        state = 'arrived';
+        display.arrivals.push({
+          build: () => {
+            if (!current()) return;
+            const { library } = feed;
+            const { frameSize } = library;
+            Object.assign(inf, {
+              width: (frameSize.xmax - frameSize.xmin) / 20, height: (frameSize.ymax - frameSize.ymin) / 20, contentType: 'application/x-shockwave-flash',
+              swf: { version: library.version, frameRate: library.frameRate, actionScriptVersion: library.isAS3 ? 3 : 2 },
+            });
+            const root = rootOf(feed.content, target, url);
+            display.dispatch(root, vm.construct(c.Event, ['added', true])); // 親に付く前にも 1 回届く（実機で確認）
+            adopt(self, target, root);
+          },
+          done: () => {
+            if (!current()) return;
+            state = 'ready';
+            display.dispatch(target, vm.construct(c.Event, ['init']));
+            if (!feed.loading && current()) finish(feed);
+          },
+        });
+      } else if (state === 'ready' && !feed.loading) finish(feed);
+      return undefined;
+    };
+    const isSWF = !found.body && /^[FCZ]WS/.test(String.fromCharCode(...found.subarray(0, 3)));
+    if (!found.body && !isSWF) movie.loadContent(found, display.later, image);
+    else self.feed = movie.receiveContent(isSWF ? { body: [found], size: total, whole: true } : found, display.later, { whole: image, notify });
+    return undefined;
+  };
+  // 今の読み込みをやめて、新しい読み込みの番号を返す。
+  const renew = (self) => {
+    self.feed?.cancel();
+    self.feed = null;
+    return (self.loadId = (self.loadId ?? 0) + 1);
   };
   c.Loader = vm.defineClass({
     name: 'flash.display::Loader', base: c.DisplayObjectContainer,
@@ -339,20 +399,20 @@ export function installNet(vm, movie) {
         const url = requestOf(request, 'request').url ?? '';
         movie.request({ kind: 'load', url, target: '', method: request.method ?? 'GET' });
         unloadContent(self, false);
-        const id = (self.loadId = (self.loadId ?? 0) + 1);
-        movie.load(hostRequest(request), display.later, (bytes) => receive(self, id, url, bytes));
+        const id = renew(self);
+        movie.load(hostRequest(request), display.later, (found) => receive(self, id, url, found), { stream: true });
       },
       // loadBytes(ByteArray): バイト列の画像か SWF を、次のフレームで読み込む。
       loadBytes: (self, [bytes]) => {
         if (!(bytes instanceof ASObject) || !bytes.bytes) vm.throwError('TypeError', 2007, 'Parameter bytes must be non-null.');
         const data = bytes.bytes.data.slice(0, bytes.bytes.length);
         unloadContent(self, false);
-        const id = (self.loadId = (self.loadId ?? 0) + 1);
+        const id = renew(self);
         display.later(() => receive(self, id, '', data));
       },
       unload: (self) => unloadContent(self, true),
       unloadAndStop: (self) => unloadContent(self, true),
-      close: (self) => { self.loadId = (self.loadId ?? 0) + 1; },
+      close: (self) => { renew(self); },
     },
   });
 

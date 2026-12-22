@@ -146,45 +146,99 @@ export function installNet(vm) {
       notify('onLoadError', [into.clip, 'URLNotFound']);
     };
     const data = how === 'POST' ? new TextEncoder().encode(sent) : null;
-    vm.load({ url: address, method: how || 'GET', data, contentType: data ? 'application/x-www-form-urlencoded' : null }, (bytes) => {
+    const checkVersion = (library) => {
+      const version = library?.version;
+      if (version && (version >= 6) !== (vm.version >= 6) || version && (version >= 7) !== (vm.version >= 7)) {
+        movie.warn(`${url}: the loaded movie is SWF ${version}; its scripts run with the rules of SWF ${vm.version}`);
+      }
+    };
+    // 全部揃っている中身（画像か SWF。読めなければ null）を入れる。
+    const place = (content) => {
+      if (tokenOf(into) !== token || into.clip?.clip.removed) return;
+      setToken(into, null);
+      if (content?.library?.isAS3) movie.warn(`${url}: an ActionScript 3 movie cannot be loaded into an ActionScript 1/2 movie`);
+      if (!content || content.library?.isAS3) return fail();
+      checkVersion(content.library);
+      const object = into.clip ?? null;
+      if (object) {
+        notify('onLoadStart', [object]);
+        notify('onLoadProgress', [object, content.size, content.size]);
+        notify('onLoadProgress', [object, content.size, content.size]);
+        if (object.clip.removed) return;
+      }
+      const clip = object ? object.clip : movie.setLevel(into.level, content);
+      // onLoadComplete の時点で、SWF のフレーム数は見えるが、1 フレーム目はまだ実行されていない（実機で確認）。
+      if (object && !content.bitmap) {
+        clearVariables(object);
+        clip.replaceContent(content);
+      }
+      if (object) notify('onLoadComplete', [object, 0]);
+      if (object && content.bitmap && !clip.removed) {
+        // スクリプトが付けた変数とメソッドは消える（位置や変形は残る）。実機で確認。
+        clearVariables(object);
+        clip.replaceContent(content);
+      }
+      clip.loadInfo = { loaded: content.size, total: content.size };
+      if (object) clip.loadInit = () => notify('onLoadInit', [object]);
+    };
+    // 受け取りながら再生する SWF: 届いた分を足すたびに呼ばれる。フレームが揃えば再生を始め、onLoadComplete は全部届いたとき、onLoadInit は
+    // その次にフレームを処理した後に届く（実機で確認）。
+    let clip = null; // 中身を入れたクリップ
+    let seen = -1; // 前に伝えた大きさ
+    const current = () => tokenOf(into) === token && !into.clip?.clip.removed && !clip?.removed;
+    const advance = (feed, status) => {
+      if (!current()) return feed.cancel();
+      const object = into.clip ?? null;
+      if (seen < 0 && object) {
+        seen = 0;
+        object.clip.unload();
+        object.clip.frames = Object.assign([], { labels: new Map(), partial: true, total: 0 });
+        object.clip.loadInfo = { loaded: 0, total: -1 };
+        notify('onLoadStart', [object]);
+        if (!current()) return feed.cancel();
+      }
+      if (!feed.header && feed.loading) return undefined; // まだ版も分からない
+      if (!feed.header || feed.library?.isAS3) {
+        if (feed.header) movie.warn(`${url}: an ActionScript 3 movie cannot be loaded into an ActionScript 1/2 movie`);
+        feed.cancel();
+        setToken(into, null);
+        return fail();
+      }
+      const { content } = feed;
+      if (content && !clip) {
+        checkVersion(content.library);
+        if (object) {
+          clearVariables(object);
+          object.clip.replaceContent(content);
+        }
+        clip = object ? object.clip : movie.setLevel(into.level, content);
+      }
+      if (!clip && object) object.clip.frames.total = feed.header.frameCount;
+      const info = { loaded: feed.loadedLength, total: feed.fileLength };
+      const loaded = object?.clip ?? clip;
+      if (loaded) loaded.loadInfo = info;
+      if (!feed.loading) setToken(into, null);
+      if (!object) return undefined;
+      if (info.loaded !== seen) {
+        seen = info.loaded;
+        notify('onLoadProgress', [object, info.loaded, info.total]);
+      }
+      if (feed.loading) return undefined;
+      if (feed.error) return notify('onLoadError', [object, 'LoadNeverCompleted', status]);
+      notify('onLoadComplete', [object, status]);
+      return movie.queueLate(() => { if (!object.clip.removed) notify('onLoadInit', [object]); });
+    };
+    vm.load({ url: address, method: how || 'GET', data, contentType: data ? 'application/x-www-form-urlencoded' : null }, (found) => {
       // 後から別の読み込みや unloadMovie があった読み込みは、中身を差し替えない（失敗の通知だけは届く。実機で確認）。
       if (tokenOf(into) !== token) {
-        if (!bytes && into.clip) notify('onLoadError', [into.clip, 'URLNotFound']);
+        found?.body?.cancel?.();
+        if (!found && into.clip) notify('onLoadError', [into.clip, 'URLNotFound']);
         return;
       }
-      if (!bytes) return fail();
-      movie.loadContent(bytes, later, (content) => {
-        if (tokenOf(into) !== token || into.clip?.clip.removed) return;
-        setToken(into, null);
-        if (content?.library?.isAS3) movie.warn(`${url}: an ActionScript 3 movie cannot be loaded into an ActionScript 1/2 movie`);
-        if (!content || content.library?.isAS3) return fail();
-        const version = content.library?.version;
-        if (version && (version >= 6) !== (vm.version >= 6) || version && (version >= 7) !== (vm.version >= 7)) {
-          movie.warn(`${url}: the loaded movie is SWF ${version}; its scripts run with the rules of SWF ${vm.version}`);
-        }
-        const object = into.clip ?? null;
-        if (object) {
-          notify('onLoadStart', [object]);
-          notify('onLoadProgress', [object, content.size, content.size]);
-          notify('onLoadProgress', [object, content.size, content.size]);
-          if (object.clip.removed) return;
-        }
-        const clip = object ? object.clip : movie.setLevel(into.level, content);
-        // onLoadComplete の時点で、SWF のフレーム数は見えるが、1 フレーム目はまだ実行されていない（実機で確認）。
-        if (object && !content.bitmap) {
-          clearVariables(object);
-          clip.replaceContent(content);
-        }
-        if (object) notify('onLoadComplete', [object, 0]);
-        if (object && content.bitmap && !clip.removed) {
-          // スクリプトが付けた変数とメソッドは消える（位置や変形は残る）。実機で確認。
-          clearVariables(object);
-          clip.replaceContent(content);
-        }
-        clip.loadInfo = { loaded: content.size, total: content.size };
-        if (object) clip.loadInit = () => notify('onLoadInit', [object]);
-      });
-    });
+      if (!found) fail();
+      else if (found.body) movie.receiveContent(found, later, { whole: place, notify: (feed) => advance(feed, found.status ?? 0) });
+      else movie.loadContent(found, later, place);
+    }, { stream: true });
     return true;
   };
 

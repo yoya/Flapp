@@ -63,6 +63,8 @@ const BLOCKED_HEADERS = new Set([
   'proxy-connection', 'public', 'put', 'range', 'referer', 'request-range', 'retry-after', 'server', 'te', 'trace', 'trailer',
   'transfer-encoding', 'upgrade', 'uri', 'user-agent', 'vary', 'via', 'warning', 'www-authenticate', 'x-flash-version',
 ]);
+// 応答の大きさ。HTTP の圧縮があると、Content-Length は届くバイト列の大きさと合わないので、分からない（undefined）ことにする。
+const sizeOf = (res) => (res.headers.has('Content-Encoding') ? undefined : Number(res.headers.get('Content-Length')) || undefined);
 const GESTURE_WINDOW = 1000; // 利用者の操作（クリック・キー）の後、ページの移動を許す時間（ms）
 
 /**
@@ -148,13 +150,15 @@ export function trustedHttp(base, trace, { networking = 'all', origins = null, c
       else window.open(to.href, where, 'noopener');
     },
     // 読み込み: 結果のバイト列を返す。読めなければ null（スクリプトには失敗として伝わる）。
-    async load({ url, method, data, contentType, headers }) {
+    // stream が真（loadMovie と Loader）なら、受け取りながら使えるように、{ body, size, status } を返す。
+    async load({ url, method, data, contentType, headers, stream }) {
       if (networking === 'none') return null;
       const from = resolve(url);
       if (!from) return null;
       try {
         const res = await fetch(from, { method, body: data ?? undefined, headers: headersOf(data, contentType, headers), credentials });
         if (!res.ok) trace(`[load] ${from.href}: HTTP ${res.status}`);
+        if (res.ok && stream && res.body) return { body: res.body, size: sizeOf(res) ?? 0, status: res.status };
         return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
       } catch (e) {
         trace(`[load] ${from.href}: ${e.message}`);
@@ -341,9 +345,7 @@ export class FlappPlayer extends HTMLElement {
       if (!res.ok) throw new Error(`${src}: HTTP ${res.status}`);
       if (abort) {
         if (generation !== this.#generation) { abort.abort(); return; }
-        // HTTP の圧縮があると、Content-Length は届くバイト列の大きさと合わないので、分からないことにする。
-        const size = res.headers.has('Content-Encoding') ? undefined : Number(res.headers.get('Content-Length')) || undefined;
-        await this.#play({ label: src, base: url, abort }, (options) => Movie.stream(res.body, { ...options, size }));
+        await this.#play({ label: src, base: url, abort }, (options) => Movie.stream(res.body, { ...options, size: sizeOf(res) }));
         return;
       }
       const bytes = await res.arrayBuffer();
@@ -427,6 +429,7 @@ export class FlappPlayer extends HTMLElement {
     this.#abort?.abort();
     this.#abort = null;
     this.movie?.saveSharedObjects();
+    this.movie?.stopLoading();
     this.movie = null;
   }
 

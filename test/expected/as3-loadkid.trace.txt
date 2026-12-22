@@ -1,0 +1,5 @@
+  kid constructor cur=1 loaded=4/4 parent=[object Stage] stage=true
+  kid script 1 cur=1 loaded=4/4 parent=[object Stage] stage=true
+  kid script 2 cur=2 loaded=4/4 parent=[object Stage] stage=true
+  kid script 3 cur=3 loaded=4/4 parent=[object Stage] stage=true
+  kid script 4 cur=4 loaded=4/4 parent=[object Stage] stage=true

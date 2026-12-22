@@ -16,7 +16,8 @@ import { imageFile, parseBitmap } from '../swf/bitmap.js';
 import { BUTTON_COND, parseDefineButton, parsePlaceObject, parseRemoveObject, parseSetBackgroundColor } from '../swf/display.js';
 import { parseDefineMorphShape } from '../swf/morph.js';
 import { parseSWF } from '../swf/parse.js';
-import { readFrames } from '../swf/stream.js';
+import { openSource, readFrames } from '../swf/stream.js';
+import { joinBytes } from '../swf/inflate.js';
 import { toBool, toStr } from '../avm1/convert.js';
 import { LegacyText } from '../swf/legacy.js';
 import { layoutRunsOf, mergeFormat, mergeRange, parseHtml, sameFormat, toHtml } from './richtext.js';
@@ -26,6 +27,33 @@ import { Reader, SWFError } from '../swf/reader.js';
 import { parseDefineShape } from '../swf/shape.js';
 import { deviceMetrics, editTextToPaths, parseDefineEditText, parseDefineFont, parseDefineFontInfo, parseDefineText, plainText, textToPaths } from '../swf/text.js';
 import { shapeToPaths } from '../shape/paths.js';
+
+// SWF 1 つの受信の状態。
+class Feed {
+  header = null;
+  library = null; // 定義を入れる先
+  state = null; // ルートのタイムラインの、組み立ての途中の状態（Movie の #openTimeline）
+  arrived = []; // 受け取って準備も済んだが、まだ足していないフレーム（readFrames の結果と、準備した定義 prepared）
+  images = new Map(); // 受け取りながら展開したビットマップの定義（キャラクタ ID → 定義）
+  tables = undefined; // 受け取った JPEGTables
+  loading = true;
+  cancelled = false;
+  error = null; // 受信が途中で切れた理由
+  fileLength = 0; // 展開後の大きさと、そのうち届いた分
+  loadedLength = 0;
+  fileSize = 0; // ファイルそのものの大きさ（分からなければ 0）と、そのうち届いた分
+  loadedSize = 0;
+
+  constructor(values) {
+    Object.assign(this, values);
+  }
+
+  /** 1 フレーム目が揃っていれば、読み込んだ中身（Movie.loadContent の結果と同じ形）。 */
+  get content() {
+    const { library } = this;
+    return library && (library.timeline.length || !this.loading) ? { character: library.root, library, size: this.fileLength } : null;
+  }
+}
 
 const STREAM_START = 3; // 受け取りながら再生するとき、ストリーム音は、音のあるフレームがいくつ目で鳴り始めるか（フレームレートに依らない。実機で確認）
 
@@ -169,12 +197,14 @@ export class Movie {
    *   network: 移動と通信を、ホストに任せるための関数（省略すると、どちらも行わない。要求は記録だけして、読み込みは
    *             失敗として伝える）。プレイヤーは自分では通信しない。SWF を信用するか、どの URL を許すかは、ホストが決める。
    *             navigate: ({ url, target, method, data }) => void   getURL / navigateToURL などによる移動
-   *             load: ({ url, method, data, contentType, headers }) => Uint8Array | ArrayBuffer | null（または、その Promise）
+   *             load: ({ url, method, data, contentType, headers, stream }) => Uint8Array | ArrayBuffer | null（または、その Promise）
    *                   LoadVars / XML / loadVariables / URLLoader のデータ、loadMovie / MovieClipLoader / Loader の画像と SWF、
    *                   loadSound / Sound.load の MP3 の読み込み。data は送る本文（Uint8Array か null）。headers は、スクリプトが
    *                   足したヘッダ（addRequestHeader、URLRequest.requestHeaders。{ 名前: 値 }、無ければ undefined）。
    *                   AS3 の URL は、実機と同じ規則で escape した文字列（空白・非 ASCII・% などを含むとき）で渡す。
-   *                   読めなければ null を返す（スクリプトには、読み込みの失敗として伝わる）
+   *                   読めなければ null を返す（スクリプトには、読み込みの失敗として伝わる）。
+   *                   stream が真のとき（loadMovie / MovieClipLoader / Loader）は、{ body, size, status } を返すと、届いた分から再生する。
+   *                   body は ReadableStream か AsyncIterable（Uint8Array を返す）、size は全体の大きさ（分からなければ 0）、status は HTTP の状態
    *   storage: SharedObject の保存先（省略すると、再生中だけ値を持つ）。プレイヤーは自分では保存しない。
    *             load: (名前) => 文字列 | null   getLocal したときに、保存してある文字列を返す
    *             save: (名前, 文字列 | null) => 書けたか   flush() と saveSharedObjects() で書く。null はその名前を消す（clear()）
@@ -219,7 +249,7 @@ export class Movie {
       const { end } = first;
       const movie = new Movie({ ...header, ...first, fileSize: options.size ?? 0, partial: true }, options);
       await movie.#start();
-      if (!end) movie.received = movie.#receive(frames);
+      if (!end) movie.received = movie.#receive(movie.#feed, frames);
       return movie;
     } catch (e) {
       frames.return();
@@ -243,41 +273,50 @@ export class Movie {
     this.runActions(); // 1 フレーム目のアクション
   }
 
-  #rootState; // ルートのタイムラインの、組み立ての途中の状態（#openTimeline）
-  #arrived = []; // 受け取って準備も済んだが、まだ足していないフレーム（readFrames の結果と、準備した定義 prepared）
-  #images = new Map(); // 受け取りながら展開したビットマップの定義（キャラクタ ID → 定義）
-  #tables; // 受け取った JPEGTables
+  #feed; // このムービー自身の受信（Feed）
+  #feeds = new Set(); // スクリプトが読み込んでいる SWF（loadMovie / Loader）の受信
   prepareBitmap; // (定義) => Promise。受け取りながら再生するときに、画像を、出てくるフレームより先に描ける形にする（描画側の prepare が入れる）
+
+  // 受信の状態。大きさは、展開後（AS1 / AS2 の getBytesTotal / Loaded）と、ファイルそのもの（AS3 の bytesTotal / Loaded）の 2 通り。
+  get loading() { return this.#feed.loading; }
+  get fileLength() { return this.#feed.fileLength; }
+  get loadedLength() { return this.#feed.loadedLength; }
+  get fileSize() { return this.#feed.fileSize; }
+  get loadedSize() { return this.#feed.loadedSize; }
+  get loadError() { return this.#feed.error; }
 
   /** 受け取りと準備の終わり。まだ足していないフレームは、次の advance() で足す。失敗しても拒否にはならない（警告になる）。 */
   received = Promise.resolve();
 
   // 残りのフレームを受け取る。画像の展開などを済ませてから、足せる状態にして積む。
-  async #receive(frames) {
+  async #receive(feed, frames) {
     try {
       for await (const batch of frames) {
-        batch.prepared = await this.#prepare(batch.tags);
-        this.#arrived.push(batch);
+        if (batch.header) feed.header ??= batch.header;
+        if (!feed.library && (batch.tags.length || batch.end)) this.#openLibrary(feed, batch.tags);
+        batch.prepared = await this.#prepare(feed, batch.tags);
+        if (feed.cancelled) return;
+        feed.arrived.push(batch);
       }
     } catch (e) {
-      this.#arrived.push({ tags: [], warnings: [], end: { complete: false, error: e } });
+      feed.arrived.push({ tags: [], warnings: [], end: { complete: false, error: e } });
     }
   }
 
   // 足す前に待つ必要のあるものを用意する: タグ → 展開済みのビットマップの定義 / 読み込み済みの共有ライブラリ。
-  async #prepare(tags) {
-    const lib = this.library;
+  async #prepare(feed, tags) {
+    const lib = feed.library;
     const prepared = new Map();
     const linked = []; // クラスか書き出し名の付いた ID（スクリプトが画素を読むことがある）
-    this.#tables ??= lib.jpegTables ?? tags.find((t) => t.code === 8)?.body;
+    feed.tables ??= lib?.jpegTables ?? tags.find((t) => t.code === 8)?.body;
     for (const tag of tags) {
       try {
         if (BITMAP_TAGS.has(tag.code) && tag.length >= 2) {
           const def = bitmapOf(tag);
-          if (this.#images.has(def.id) || lib.dictionary.has(def.id)) continue; // 二重の定義（足すときに警告する）
-          this.#images.set(def.id, def);
+          if (feed.images.has(def.id) || lib.dictionary.has(def.id)) continue; // 二重の定義（足すときに警告する）
+          feed.images.set(def.id, def);
           prepared.set(tag, def);
-          await this.#decodeBitmap(def, tag, this.#tables);
+          await this.#decodeBitmap(def, tag, feed.tables);
           await this.prepareBitmap?.(def);
         } else if (tag.code === 57 || tag.code === 71) {
           const imported = { imports: [parseImportAssets(tag, lib.legacy !== null)], dictionary: new Map(), exports: new Map() };
@@ -296,42 +335,125 @@ export class Movie {
     }
     // 画像より後のフレームで名前が付くこともあるので、前に受け取ったものからも探す。
     for (const id of linked) {
-      const def = this.#images.get(id) ?? lib.dictionary.get(id);
+      const def = feed.images.get(id) ?? lib.dictionary.get(id);
       if (def?.type === 'bitmap') await this.#pixelsOf(def);
     }
     return prepared;
   }
 
-  // 受け取ったフレームを足す。スクリプトの途中で定義やフレームが増えないように、advance() の始めだけで行う（DoABC はここで動く）。
+  // 受け取ったフレームを足す。スクリプトの途中で定義やフレームが増えないように、advance() の始めだけで行う。
   #commitArrived() {
-    if (!this.#arrived.length) return;
-    const before = this.loadedSize;
-    for (const { tags, received, decoded, warnings, prepared, end } of this.#arrived.splice(0)) {
-      this.loadedSize = received ?? this.loadedSize;
-      this.loadedLength = decoded ?? this.loadedLength;
-      for (const w of warnings) this.warn(w);
-      this.#rootState.prepared = prepared;
-      this.#readTimeline(this.#rootState, tags, null, this.library);
-      if (end) this.#endLoading(end);
+    const feed = this.#feed;
+    if (feed.arrived.length) {
+      const before = feed.loadedSize;
+      this.#commit(feed);
+      this.root.resumeGoto();
+      this.runActions();
+      // AS3: 進捗を loaderInfo に伝える。enterFrame より前で、続けて届いた分は 1 回にまとまる（実機で確認）。
+      const display = this.avm2?.display;
+      if (feed.loadedSize !== before) this.#guard(() => display?.progress());
+      if (!feed.loading) this.#guard(() => display?.finished());
     }
-    this.root.resumeGoto();
-    this.runActions();
-    // AS3: 進捗を loaderInfo に伝える。enterFrame より前で、続けて届いた分は 1 回にまとまる（実機で確認）。
-    const display = this.avm2?.display;
-    if (this.loadedSize !== before) this.#guard(() => display?.progress());
-    if (!this.loading) this.#guard(() => display?.finished());
+    for (const child of [...this.#feeds]) {
+      if (child.cancelled || !child.arrived.length) continue;
+      this.#commit(child);
+      if (!child.loading) this.#feeds.delete(child);
+      for (const clip of [...this.clips]) if (clip.frames === child.state?.frames) clip.resumeGoto();
+      this.#guard(() => child.notify(child));
+      this.runActions();
+    }
   }
 
-  #endLoading({ complete, error, received }) {
-    if (complete) {
-      this.fileSize = received;
-      this.loadedLength = this.fileLength;
+  #commit(feed) {
+    const prefix = feed === this.#feed ? '' : 'loaded movie: ';
+    for (const { tags, received, decoded, warnings, prepared, end } of feed.arrived.splice(0)) {
+      feed.loadedSize = received ?? feed.loadedSize;
+      feed.loadedLength = decoded ?? feed.loadedLength;
+      if (feed.header) feed.fileLength = feed.header.fileLength;
+      for (const w of warnings) this.warn(prefix + w);
+      if (feed.state) {
+        feed.state.prepared = prepared;
+        this.#readTimeline(feed.state, tags, null, feed.library);
+        if (!feed.library.main) this.#bindBitmaps(feed.library);
+      }
+      if (end) this.#endLoading(feed, end, prefix);
     }
-    this.loadError = error;
-    this.#closeTimeline(this.#rootState);
-    if (complete) this.rootTimeline.partial = false; // 切れたときは、フレームが足りないままにする（最後のフレームで待ち続ける）
-    if (error) this.warn(`loading stopped: ${error.message}`);
-    this.loading = false;
+  }
+
+  #endLoading(feed, { complete, error, received }, prefix) {
+    if (complete) {
+      feed.fileSize = received;
+      feed.loadedLength = feed.fileLength;
+    }
+    feed.error = error;
+    if (feed.state) {
+      this.#closeTimeline(feed.state);
+      if (complete || feed.whole) feed.state.frames.partial = false; // 切れたときは、フレームが足りないままにする（最後のフレームで待ち続ける）
+    }
+    if (error) this.warn(`${prefix}loading stopped: ${error.message}`);
+    feed.loading = false;
+  }
+
+  // 読み込む SWF の、受け取りながら組み立てるライブラリとタイムラインを用意する。
+  #openLibrary(feed, tags) {
+    feed.state = this.#openTimeline();
+    Object.assign(feed.state.frames, { partial: true, total: feed.header.frameCount });
+    feed.library = this.#newLibrary(feed.header, tags, feed.state.frames);
+  }
+
+  /**
+   * 読み込む SWF か画像（loadMovie / Loader）を、受け取りながら中身にする。
+   *   source: { body: ReadableStream か AsyncIterable（Uint8Array を返す）, size: 全体の大きさ（分からなければ 0）, whole: 手元に全部あるか }
+   *   whole(content): SWF ではなかったか、読めなかった（loadContent の結果。later で予約した処理の中で呼ぶ）
+   *   notify(feed): advance() の始めに、届いた分を足すたびに呼ぶ。feed.content は、1 フレーム目が揃うと、loadContent の結果と同じ形になる。
+   *     feed.loading は続きがあるか、feed.error は途中で切れた理由。feed.header が無ければ、SWF として読めなかった
+   * 返す feed の cancel() で、受信をやめる。
+   */
+  receiveContent({ body, size = 0, whole = false }, later, { whole: other, notify }) {
+    const input = openSource(body);
+    const feed = new Feed({ fileSize: size, notify, whole });
+    feed.cancel = () => {
+      feed.cancelled = true;
+      this.#feeds.delete(feed);
+      input.cancel();
+    };
+    this.#feeds.add(feed);
+    this.#receiveContent(feed, input, later, other);
+    return feed;
+  }
+
+  async #receiveContent(feed, input, later, other) {
+    let length = 0;
+    const next = async () => {
+      const chunk = await input.next();
+      length += chunk?.length ?? 0;
+      if (length > MAX_LOADED_BYTES) throw new Error(`loaded data is too large (over ${MAX_LOADED_BYTES} bytes)`);
+      return chunk;
+    };
+    const chunks = [];
+    try {
+      for (let chunk; length < 3 && (chunk = await next());) chunks.push(chunk);
+      if (/^[FCZ]WS/.test(String.fromCharCode(...joinBytes(chunks).subarray(0, 3)))) {
+        const rest = async function* () {
+          yield* chunks;
+          for (let chunk; (chunk = await next());) yield chunk;
+        };
+        await this.#receive(feed, readFrames(rest(), { early: true }));
+        return;
+      }
+      for (let chunk; (chunk = await next());) chunks.push(chunk);
+    } catch (e) {
+      if (!feed.cancelled) this.warn(`loading failed: ${e.message}`);
+      chunks.length = 0;
+    }
+    if (feed.cancelled) return;
+    this.#feeds.delete(feed);
+    later(() => this.loadContent(joinBytes(chunks), later, other));
+  }
+
+  /** スクリプトが始めた読み込みの受信を、すべてやめる（ムービーを捨てるときに、ホストが呼ぶ）。 */
+  stopLoading() {
+    for (const feed of [...this.#feeds]) feed.cancel();
   }
 
   #phaseLeft = 0; // 一番外の #framePhase が終わるまでに、あと何本のフレームスクリプトを実行してよいか
@@ -361,11 +483,9 @@ export class Movie {
     this.version = swf.version;
     this.encoding = encoding;
     this.legacy = swf.version < 6 ? new LegacyText(encoding) : null; // SWF 5 以前の文字列の扱い
-    this.fileLength = swf.fileLength; // 展開後の大きさ（AS1 / AS2 の getBytesTotal）
-    this.fileSize = swf.fileSize; // ファイルそのものの大きさ（AS3 の loaderInfo.bytesTotal）
-    this.loadedLength = swf.decoded ?? swf.fileLength; // fileLength と fileSize のうち、届いた分（getBytesLoaded と bytesLoaded）
-    this.loadedSize = swf.received ?? swf.fileSize;
-    this.loadError = null; // 受信が途中で切れた理由
+    this.#feed = new Feed({
+      fileLength: swf.fileLength, fileSize: swf.fileSize, loadedLength: swf.decoded ?? swf.fileLength, loadedSize: swf.received ?? swf.fileSize, loading: swf.partial === true,
+    });
     this.frameSize = swf.frameSize; // twips
     this.frameRate = swf.frameRate;
     this.warnings = [...swf.warnings];
@@ -427,13 +547,13 @@ export class Movie {
     this.emptySprite = { type: 'sprite', id: -1, order: -1, timeline: Object.assign([[]], { labels: new Map() }) };
 
     // ルートのタイムライン。受け取りながら再生するときは partial が真で、total はヘッダにあるフレーム数。
-    this.#rootState = this.#openTimeline();
-    this.rootTimeline = this.#rootState.frames;
-    this.loading = swf.partial === true;
+    const state = this.#openTimeline();
+    this.rootTimeline = this.library.timeline = state.frames;
+    Object.assign(this.#feed, { library: this.library, state });
     if (this.loading) Object.assign(this.rootTimeline, { partial: true, total: swf.frameCount });
-    this.#readTimeline(this.#rootState, swf.tags, null, this.library);
-    if (!this.loading) this.#closeTimeline(this.#rootState);
-    else if (swf.end) this.#endLoading(swf.end);
+    this.#readTimeline(state, swf.tags, null, this.library);
+    if (!this.loading) this.#closeTimeline(state);
+    else if (swf.end) this.#endLoading(this.#feed, swf.end, '');
     // 共有ライブラリを取り込むものは、取り込んでからルート（1 フレーム目）を作る（Movie.load）。
     if (!this.library.imports?.length) this.#createRoot();
   }
@@ -472,17 +592,19 @@ export class Movie {
    * ホストがその場で値を返せば次のフレームで、Promise を返せば解決した後のフレームで届く。
    * sync が真なら、ホストがその場で値を返したときは、done もその場で呼ぶ（AS2 の loadSound。実機は、ローカルのファイルなら
    * loadSound の中で onLoad を呼ぶ）。
+   * stream が真なら、ホストは { body, size, status } を返してもよい（受け取りながら使う。receiveContent）。頼みの stream も真になる。
    */
-  load(req, later, done, { sync = false } = {}) {
+  load(req, later, done, { sync = false, stream = false } = {}) {
     const deliver = (value) => {
+      if (stream && value?.body) return done(value); // 受け取りながら使う（receiveContent）
       const bytes = value instanceof Uint8Array ? value : value instanceof ArrayBuffer ? new Uint8Array(value) : null;
       if (bytes && bytes.length > MAX_LOADED_BYTES) this.warn(`loaded data is too large (${bytes.length} bytes): ${req.url}`);
       done(bytes && bytes.length <= MAX_LOADED_BYTES ? bytes : null);
     };
-    const finish = (value) => later(() => deliver(value));
+    const finish = (value) => (stream && value?.body ? deliver(value) : later(() => deliver(value)));
     let found = null;
     try {
-      if (this.network?.load) found = this.network.load(req);
+      if (this.network?.load) found = this.network.load(stream ? { ...req, stream } : req);
     } catch (e) {
       this.warn(`loading failed: ${e.message}`);
     }
@@ -531,17 +653,31 @@ export class Movie {
    */
   async loadLibrary(bytes, depth = 0) {
     const swf = await parseSWF(bytes);
-    const attributes = swf.tags.find((t) => t.code === 69);
-    const legacy = swf.version < 6 ? new LegacyText(this.encoding) : null;
-    const library = {
-      dictionary: new Map(), exports: new Map(), symbolClasses: new Map(), version: swf.version, legacy, jpegTables: undefined, pending: [], linkedIds: new Set(), main: false, frameRate: swf.frameRate,
-      isAS3: !!attributes && attributes.length >= 1 && (attributes.body[0] & 0x08) !== 0, frameSize: swf.frameSize, fileLength: swf.fileLength,
-    };
+    const state = this.#openTimeline();
+    const library = this.#newLibrary(swf, swf.tags, state.frames);
     for (const w of swf.warnings) this.warn(`loaded movie: ${w}`);
-    const timeline = this.#buildTimeline(swf.tags, null, library);
+    this.#readTimeline(state, swf.tags, null, library);
+    this.#closeTimeline(state);
     await this.#decodeBitmaps(library);
     await this.#importAssets(library, depth + 1);
-    // 図形のビットマップの塗りは、キャラクタ ID ではなくビットマップの定義そのものを持たせる（描画側は、このムービーの辞書しか知らない）。
+    this.#bindBitmaps(library);
+    return { character: library.root, library, size: swf.fileLength };
+  }
+
+  // 読み込む SWF のライブラリ（辞書、書き出し名、版）。root はルートのキャラクタ、timeline はそのタイムライン。
+  #newLibrary({ version, frameRate, frameSize, fileLength }, tags, timeline) {
+    const attributes = tags.find((t) => t.code === 69);
+    const library = {
+      dictionary: new Map(), exports: new Map(), symbolClasses: new Map(), version, legacy: version < 6 ? new LegacyText(this.encoding) : null, jpegTables: undefined,
+      pending: [], linkedIds: new Set(), main: false, frameRate, isAS3: !!attributes && attributes.length >= 1 && (attributes.body[0] & 0x08) !== 0, frameSize, fileLength,
+      timeline, bound: 0,
+    };
+    library.root = { type: 'sprite', id: 0, order: Infinity, timeline, library };
+    return library;
+  }
+
+  // 図形のビットマップの塗りは、キャラクタ ID ではなくビットマップの定義そのものを持たせる（描画側は、このムービーの辞書しか知らない）。
+  #bindBitmaps(library) {
     const bind = (value, depth) => {
       if (!value || typeof value !== 'object' || depth > 6) return;
       if (value.type === 'bitmap' && typeof value.bitmapId === 'number' && !value.bitmap) {
@@ -550,9 +686,9 @@ export class Movie {
       }
       for (const v of Array.isArray(value) ? value : Object.values(value)) if (v && typeof v === 'object' && v.type !== 'sprite') bind(v, depth + 1);
     };
-    for (const def of library.dictionary.values()) if (def.type === 'shape' || def.type === 'morph') bind(def, 0);
-    library.root = { type: 'sprite', id: 0, order: Infinity, timeline, library };
-    return { character: library.root, library, size: swf.fileLength };
+    if (library.bound === library.dictionary.size) return;
+    for (const def of [...library.dictionary.values()].slice(library.bound)) if (def.type === 'shape' || def.type === 'morph') bind(def, 0);
+    library.bound = library.dictionary.size;
   }
 
   /**
@@ -631,9 +767,12 @@ export class Movie {
     this.clips = this.clips.filter((clip) => (clip.listed = !clip.removed));
     const clips = this.clips.slice();
     for (let i = clips.length - 1; i >= 0; i--) if (!clips[i].removed && !clips[i].unloadPending) clips[i].tick();
+    const arrived = as3?.arrivals.splice(0) ?? []; // Loader の中身は、enterFrame の後に作り、1 フレーム目のスクリプトの後に init を届ける（実機で確認）
     as3?.broadcast('enterFrame'); // AS3 の enterFrame は、再生ヘッドが進んだ後に届く（実機で確認）
+    for (const { build } of arrived) this.#guard(build);
     this.onFrameConstructed?.(); // 各クリップがこのフレームの子を作り終え、フレームのスクリプトを実行する前（検証用の観測点）
     if (as3) this.#framePhase();
+    for (const { done } of arrived) this.#guard(done);
     this.runActions();
     for (const run of this.#late.splice(0)) this.#queue.push({ run });
     this.runActions();

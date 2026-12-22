@@ -142,7 +142,7 @@ export const MAGIC = {
   _currentframe: { get: (c) => c.currentFrame },
   _totalframes: { get: (c) => c.totalFrames },
   // 受け取っている間は、届いた数より 1 つ少なく、全部届くとフレーム数になる（実機で確認）。
-  _framesloaded: { get: (c) => (c.frames.partial ? Math.max(c.frames.length - 1, 0) : c.totalFrames) },
+  _framesloaded: { get: (c) => (c.frames.partial ? c.frames.length - 1 : c.totalFrames) },
   _name: { get: (c) => c.name, set: (c, v, vm, raw) => { c.name = toStr(vm, raw); }, raw: true },
   _target: { get: (c) => c.slashPath() },
   _url: { get: () => '' },
@@ -255,13 +255,13 @@ export class MovieClipObject extends AVMObject {
   }
 
   /**
-   * WaitForFrame / WaitForFrame2 の条件。受け取っている間は、対象がスプライトでも、メインのムービーの届いたフレームと比べる。
+   * WaitForFrame / WaitForFrame2 の条件。受け取っている間は、対象がスプライトでも、それが入っている SWF のメインのタイムラインの、届いたフレームと比べる。
    * 整数として読めない指定と、全部届いた後は、いつも真（存在しないフレームでも。実機で確認）。
    */
   frameLoaded(frame) {
-    const { movie, library } = this.clip;
+    const { timeline } = this.clip.library;
     const n = /^\s*(\d+)$/.exec(toStr(this.vm, frame).split(':').pop());
-    return !library.main || !movie.rootTimeline.partial || !n || Number(n[1]) <= movie.rootTimeline.length;
+    return !timeline.partial || !n || Number(n[1]) <= timeline.length;
   }
 
   /** ActionCall 用: 指定フレームのアクション列。 */

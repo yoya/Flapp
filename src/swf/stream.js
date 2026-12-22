@@ -23,7 +23,7 @@ const FIRST_WAIT = 100;
  * @param {{ maxLength?: number }} [options] maxLength: 受け付ける FileLength（展開後サイズ）と、受け取るバイト数の上限
  */
 export async function* readSWF(source, { maxLength = 256 * 1024 * 1024 } = {}) {
-  const input = open(source);
+  const input = openSource(source);
   let received = 0;
   let error = null;
   // 次に届いたバイト列。終わりか失敗（error に残す）なら null。
@@ -93,9 +93,10 @@ export async function* readSWF(source, { maxLength = 256 * 1024 * 1024 } = {}) {
  * end は、最後の 1 つだけ { complete, error, received }（readSWF の end と同じ）で、ほかは null。
  * 最初の 1 つは、続けて届いてくる分も含める。実機は、1 フレーム目のスクリプトを動かす前に、もう届いている分を全部読むので、
  * すぐ全部届く SWF では、1 フレーム目から後ろのラベルへも移れる（実機で確認）。
+ * early が真なら、1 フレーム目が揃うまでの間も、大きさを伝える（header は、まだ null のことがある）。
  */
-export async function* readFrames(source, options) {
-  const input = open(source);
+export async function* readFrames(source, { early = false, ...options } = {}) {
+  const input = openSource(source);
   const parts = readSWF({
     [Symbol.asyncIterator]: () => ({
       next: async () => { const value = await input.next(); return { done: value === null, value }; },
@@ -113,7 +114,7 @@ export async function* readFrames(source, options) {
         deadline ||= performance.now() + FIRST_WAIT;
         if (performance.now() >= deadline || !await settles(next, FIRST_QUIET)) deadline = Infinity;
       }
-      if (size && deadline === Infinity) {
+      if (size && (deadline === Infinity || (early && !ready))) {
         yield { header, tags: tags.splice(0, ready), ...size, warnings: warnings.splice(0), end: null };
         ready = 0;
         size = null;
@@ -148,8 +149,8 @@ async function settles(promise, ms) {
   return result;
 }
 
-// source から順に取り出す。cancel は、待っている途中でも呼べる。
-function open(source) {
+/** source から順に取り出す: { next(): Promise<次のバイト列 | null>, cancel() }。cancel は、待っている途中でも呼べる。 */
+export function openSource(source) {
   if (typeof source.getReader === 'function') {
     const reader = source.getReader();
     return {

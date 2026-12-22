@@ -284,6 +284,59 @@ for (const [name, bytes] of files.filter(([f]) => /^as3?-stream.*\.swf$/.test(f)
   });
 }
 
+// 読み込む SWF が少しずつ届くとき（実機には、同じ SWF を、localhost のサーバから、ShowFrame ごとに 0.3 秒止まりながら送った）。
+for (const [name, child] of [['asx-loadstream', 'as-loadkid'], ['as3x-loadstream', 'as3-loadkid']]) {
+  const bytesOf = (f) => files.find(([file]) => file === `${f}.swf`)[1];
+  const start = async (options) => {
+    let give, cancelled = false;
+    const requests = [];
+    const parts = await byFrame(bytesOf(child));
+    const size = bytesOf(child).length;
+    const load = (request) => {
+      requests.push(request);
+      return { body: new ReadableStream({ start: (c) => { give = c; }, cancel: () => { cancelled = true; } }), size, status: 200 };
+    };
+    let time = 0;
+    const movie = await Movie.load(bytesOf(name), { now: () => time, network: { load }, ...options });
+    const advance = (n) => { for (let i = 0; i < n; i++) { time += 1000 / movie.frameRate; movie.advance(); } };
+    // 1 フレーム目が揃った後は、続けてすぐ届く分をまとめるための間（FIRST_QUIET）がある。
+    const send = async (part) => { give.enqueue(part); await (part === parts[0] ? new Promise((resolve) => { setTimeout(resolve, 200); }) : settle()); advance(TICKS); };
+    advance(1);
+    return { movie, requests, parts, give: (part) => give.enqueue(part), send, end: async (error) => { if (error) give.error(error); else give.close(); await settle(); advance(TICKS); }, cancelled: () => cancelled };
+  };
+
+  test(`${name}: 読み込む SWF が少しずつ届くときの trace が実機と一致する`, async () => {
+    const { movie, requests, parts, give, send, end } = await start();
+    assert.equal(requests[0].stream, true);
+    for (const part of parts.slice(0, -1)) await send(part);
+    give(parts.at(-1)); // 実機では、最後の部分と接続の終わりが、同じフレームのうちに届いている
+    await end();
+    assert.deepEqual(movie.traces, realTrace(readFileSync(new URL(`expected/${name}.drip.txt`, import.meta.url))));
+    assert.deepEqual(movie.warnings, []);
+  });
+
+  test(`${name}: 途中で切れると、届いたところまでが残る。ムービーを捨てると、受信も止まる`, async () => {
+    const { movie, parts, send, end } = await start();
+    for (const part of parts.slice(0, 2)) await send(part);
+    await end(new TypeError('network error'));
+    assert.match(movie.traces.at(-1), name === 'asx-loadstream' ? /^error LoadNeverCompleted 200 cur=2 / : /^ioError .* cur=2 loaded=2$/);
+    assert.ok(movie.warnings.some((w) => /network error/.test(w)));
+    if (name === 'as3x-loadstream') {
+      const unloaded = await start();
+      await unloaded.send(unloaded.parts[0]);
+      const { avm2, root } = unloaded.movie;
+      const loader = root.sortedChildren().find((d) => d.sortedChildren?.().some((c) => c.loadedInfo));
+      avm2.callProperty(loader.as3, avm2.keyName('unload'), []);
+      assert.equal(unloaded.cancelled(), true);
+      assert.match(unloaded.movie.traces.at(-1), /^unload bytes=0\/0 null$/);
+    }
+    const other = await start();
+    await other.send(other.parts[0]);
+    other.movie.stopLoading();
+    assert.equal(other.cancelled(), true);
+  });
+}
+
 const definitions = (movie) => [...movie.dictionary.values()].map((d) => [d.id, d.type, d.width, d.height]).sort((a, b) => a[0] - b[0]);
 const options = () => { let time = 0; return { now: () => time, random: () => 0.5, tick: (movie) => { time += 1000 / (movie.frameRate || 12); movie.advance(); } }; };
 

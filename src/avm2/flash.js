@@ -348,6 +348,7 @@ export function installFlash(vm, movie, types) {
   // display.nextLoadedInfo は、そのオブジェクトの loaderInfo（読み込んだ SWF のルートは、コンストラクタの中から root や loaderInfo が見える）。
   display.nextCharacter = null;
   display.nextLoadedInfo = null;
+  display.arrivals = []; // 1 フレーム目が揃った Loader の中身 { build, done }（Movie.advance が呼ぶ）
   const allocate = (klass) => {
     vm.charge(16);
     const obj = new ASObject(klass);

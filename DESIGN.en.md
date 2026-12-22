@@ -43,7 +43,11 @@ as in the real player (scripts that watch the loading progress also work as in t
 - When a SWF has streaming sound on its main timeline and the data does not arrive fast enough for the sound, the sound and the playhead stop, as in the real player,
   and resume after 5 more seconds have been buffered. Scripts can change this time with `_soundbuftime` (`SoundMixer.bufferTime` in AS3).
   This starts at the third frame that has sound. In the real player, the frame where it stops and the moment it resumes vary slightly each time, depending on how the audio device starts.
-- SWFs loaded by scripts (`loadMovie`, `Loader`) are still shown after they have arrived completely.
+
+SWFs loaded by scripts (`loadMovie`, `MovieClipLoader`, `Loader`) play from the frames that have arrived, as in the real player, even without `streaming`
+(when `trust` is set). `onLoadProgress` and `progress` come each time data arrives. Images are shown after they have arrived completely.
+In code, when `stream` is true in the request passed to `network.load`, return `{ body, size, status }` (`body` is the `body` of a `fetch` response) instead of the bytes
+to play from the part that has arrived. Calling `movie.stopLoading()` when you discard a movie stops the loads in progress.
 
 ActionScript 3 code, links between symbols and classes, and export names for `attachMovie` become available when the playhead first enters the frame that contains them.
 This is also true for a SWF that has arrived completely (as in the real player).
@@ -173,6 +177,7 @@ A SWF on the same site can be opened by URL, as in `?src=../test/fixtures/button
   classes are always treated as children of the loading domain), and the per-version script rules when an AS1 / 2 SWF of a different version is loaded
 - AVM2 bytecode verification (VerifyError) is not done. When a missing class is referenced, the error is found while the code runs, so the exception can differ from the real player
   (the real player gives #1014 when it defines a class whose parent class is missing; Flapp gives #1065 during the class's initialization).
+- A SWF loaded by a `Loader` that is not on the display list does not advance until it is put there (in the real player, it plays before that)
 - Stage3D, RTMP / RTMFP, DRM, Pixel Bender, TLF, camera and microphone, printing, Worker
 - Nellymoser and Speex sound
 - Of text field input, right-to-left text is shown in reordered form, but reordering across a format change within one line, and the caret and selection positions (kept in string order), are not supported. The caret position set by clicking is measured with the device font's widths, so it can be about one character off from the real player

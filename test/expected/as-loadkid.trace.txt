@@ -1,0 +1,4 @@
+  kid script 1 cur=1 loaded=4/4 bytes=505/505
+  kid script 2 cur=2 loaded=4/4 bytes=505/505
+  kid script 3 cur=3 loaded=4/4 bytes=505/505
+  kid script 4 cur=4 loaded=4/4 bytes=505/505
