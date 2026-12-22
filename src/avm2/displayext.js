@@ -146,7 +146,7 @@ export function installDisplayExtras(vm, { movie, display, D, xform, setXform, g
     movie.setFullScreenRect(v === null || v === undefined ? null : readRect(v, 'fullScreenSourceRect'));
   });
   accessor(ST, 'allowsFullScreen', () => movie.fullscreen?.allowed() ?? true);
-  accessor(ST, 'allowsFullScreenInteractive', () => false);
+  accessor(ST, 'allowsFullScreenInteractive', () => movie.fullscreen?.allowedInteractive?.() ?? false);
   accessor(ST, 'stageFocusRect', () => state.stageFocusRect ?? true, (_, v) => { state.stageFocusRect = bool(v); });
   accessor(ST, 'wmodeGPU', () => false);
   accessor(ST, 'showDefaultContextMenu', () => state.showDefaultContextMenu ?? true, (_, v) => { state.showDefaultContextMenu = bool(v); });

@@ -92,9 +92,7 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
 大きさのままです。ステージの置き方は `scaleMode`・`align`・`fullScreenSourceRect` で決まり、余ったところには、ステージの外にある絵も見えます。
 計算は [src/player/view.js](src/player/view.js) の 1 か所で行い、描画とマウスの位置の両方が使います。
 
-- SWF が `fullScreen` で入ったときは、文字のキーと文字の入力を受け付けません（矢印、空白、Tab、Enter などは届きます）。偽の画面に
-  パスワードなどを打たせないためです。`allow-fullscreen="interactive"` を付けると、文字も使える `fullScreenInteractive` を許します。
-  ページから入ったときは制限しません。
+- 文字のキーと文字の入力は、埋め込みの属性 `allowfullscreeninteractive`（ActionScript 3 の `allowFullScreenInteractive`）で決めます。`"true"` なら制限しません。それ以外（既定）は、SWF が `fullScreen` で入ったとき、文字のキーと文字の入力を届けません。矢印、空白、Tab、Enter などは届きます。`fullScreenInteractive` も、この属性が `"true"` のときだけ許します。属性は全画面に入るときに読みます。ページから入った全画面では、制限しません。
 - ブラウザの全画面は、頼んでから実際に変わるまで間があります。スクリプトには画面の大きさで入ったと伝え、決まった大きさが違えば、もう一度
   `resize` を届けます。ブラウザに断られるか、3 秒たっても変わらなければ、`warning` を出して元に戻します。
 - 要素の全画面に対応していないブラウザ（iPhone の Safari など）では、ページの表示領域いっぱいに広げます。右上の × か Esc で戻ります。

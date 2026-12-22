@@ -42,6 +42,7 @@ ES モジュールを読むので、ファイルではなく http で配信し�
 | `trust` | 信用する SWF として、通信とページの移動を許す（信用できない SWF には付けないでください） |
 | `allow-networking`、`allow-origins`、`credentials`、`allow-navigation` | `trust` を付けたときの通信を絞る（[詳細](DESIGN.md#信用する-swf-の通信と保存)） |
 | `allow-fullscreen` | SWF のスクリプトが、利用者の操作の直後に全画面にするのを許す（[詳細](DESIGN.md#全画面)） |
+| `allowfullscreeninteractive` | ActionScript 3 の `allowFullScreenInteractive`。`true` なら、文字のキーと入力を制限せず、`fullScreenInteractive` も許す。それ以外（既定）は、全画面の SWF の文字の入力を無効にする（[詳細](DESIGN.md#全画面)） |
 | `fullscreen-fit` | 全画面で縦横の比が合わないときの合わせ方。`contain`（全体を収める）、`cover`（余白なしで、はみ出しは切る）、`fill`（比を無視して引き伸ばす）。付けると、全画面の中に切り替えのボタンも出る |
 | `encoding` | SWF 5 以前の文字コード（省略するとブラウザの言語から決める） |
 | `match-player` | 実機が映さないものを映さない |

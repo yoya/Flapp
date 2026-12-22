@@ -42,6 +42,7 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
 | `trust` | Play it as a trusted SWF, allowing network access and page navigation (do not add this for SWFs you do not trust) |
 | `allow-networking`, `allow-origins`, `credentials`, `allow-navigation` | Narrow the network access allowed by `trust` ([details](DESIGN.en.md#network-access-and-storage-of-a-trusted-swf)) |
 | `allow-fullscreen` | Let the SWF's scripts go full screen right after a user action ([details](DESIGN.en.md#full-screen)) |
+| `allowfullscreeninteractive` | ActionScript 3's `allowFullScreenInteractive`. With `true`, character keys and text input are not restricted, and `fullScreenInteractive` is allowed. Otherwise (the default), text input is disabled in an SWF's full screen ([details](DESIGN.en.md#full-screen)) |
 | `fullscreen-fit` | How to fit the picture in full screen when the aspect ratios differ: `contain` (show all of it), `cover` (no margins, cropping the rest), or `fill` (stretch, ignoring the ratio). It also adds a button for switching in full screen |
 | `encoding` | The character encoding for SWF 5 and earlier (by default it is chosen from the browser's language) |
 | `match-player` | Do not show what the real player does not show |

@@ -320,6 +320,13 @@ test('全画面: 許可の属性が無ければ、スクリプトは入れない
   assert.deepEqual([movie.fullscreen.allowed(), movie.requestDisplayState('fullScreen')], [false, false]);
   el.setAttribute('allow-fullscreen', '');
   assert.deepEqual([movie.fullscreen.allowed(), movie.requestDisplayState('fullScreenInteractive')], [true, false]); // interactive は、別に許す
+  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.fullscreen.restrictKeys()], [false, true]); // 既定（属性が無い）は、文字の入力を制限する
+  el.setAttribute('allowfullscreeninteractive', 'true');
+  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.fullscreen.restrictKeys(), movie.requestDisplayState('fullScreenInteractive')], [true, false, true]);
+  el.setAttribute('allowfullscreeninteractive', 'false');
+  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.fullscreen.restrictKeys()], [false, true]);
+  el.exitFullscreen();
+  el.removeAttribute('allowfullscreeninteractive');
   const { now } = performance;
   t.after(() => { performance.now = now; });
   performance.now = () => now.call(performance) + 5000;

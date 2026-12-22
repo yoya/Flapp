@@ -58,9 +58,9 @@ test('全画面が許されなければ、AS3 では SecurityError #2152、AS2 �
   assert.ok(!as2.traces.some((line) => line.includes('onFullScreen true')) && as2.displayState === 'normal');
 });
 
-test('スクリプトが fullScreen で入ったときは、文字のキーが届かない。ページから入ったときと、interactive のときは届く', async () => {
-  const seen = async (enter) => {
-    const movie = await Movie.load(fixture('asx-fullscreen'), { fullscreen: { allowed: () => true, screen: () => SCREEN, enter: () => SCREEN, exit() {} } });
+test('スクリプトが fullScreen で入ったとき、restrictKeys が偽なら文字のキーが届き、真なら届かない。ページから入ったときと fullScreenInteractive は届く', async () => {
+  const seen = async (enter, restrictKeys) => {
+    const movie = await Movie.load(fixture('asx-fullscreen'), { fullscreen: { allowed: () => true, screen: () => SCREEN, enter: () => SCREEN, exit() {}, restrictKeys: () => restrictKeys } });
     enter(movie);
     const keys = [];
     const { keyEvent } = movie.avm;
@@ -68,11 +68,13 @@ test('スクリプトが fullScreen で入ったときは、文字のキーが�
     for (const code of [65, 49, 37, 32, 13, 9, 112, 96, 189]) movie.keyDown(code);
     return keys;
   };
-  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreen')), [37, 32, 13, 9, 112]);
   const all = [65, 49, 37, 32, 13, 9, 112, 96, 189];
-  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreenInteractive')), all);
-  assert.deepEqual(await seen((m) => m.setFullscreen(true, SCREEN)), all);
-  assert.deepEqual(await seen((m) => { m.requestDisplayState('fullScreen'); m.setFullscreen(false); }), all);
+  const limited = [37, 32, 13, 9, 112];
+  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreen'), false), all);
+  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreen'), true), limited);
+  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreenInteractive'), true), all);
+  assert.deepEqual(await seen((m) => m.setFullscreen(true, SCREEN), true), all);
+  assert.deepEqual(await seen((m) => { m.requestDisplayState('fullScreen'); m.setFullscreen(false); }, true), all);
 });
 
 test('fscommand("fullscreen") は、次のフレームで全画面に出入りする', async () => {

@@ -94,9 +94,7 @@ Either way, the SWF is told in the same manner. As in the real player, `fullScre
 the stage. The placement of the stage follows `scaleMode`, `align`, and `fullScreenSourceRect`, and what lies outside the stage shows in the remaining
 area. It is computed in one place, [src/player/view.js](src/player/view.js), and used for both drawing and the mouse position.
 
-- When the SWF enters with `fullScreen`, character keys and text input are not accepted (arrows, space, Tab, Enter, and so on still arrive), so that
-  a fake screen cannot collect passwords. `allow-fullscreen="interactive"` also allows `fullScreenInteractive`, in which characters work. There is no
-  limit when the page enters full screen.
+- Whether character keys and text input are restricted is decided by the attribute `allowfullscreeninteractive` (ActionScript 3's `allowFullScreenInteractive`). With `"true"`, they are not restricted. Otherwise (the default), when the SWF enters with `fullScreen`, character keys and text input are not passed on; arrows, space, Tab, and Enter still arrive. `fullScreenInteractive` is also allowed only with `"true"`. The attribute is read when entering full screen. There is no restriction when the page enters full screen.
 - It takes a moment for the browser to go full screen. Scripts are told the size of the screen at once, and `resize` is sent again if the final size
   differs. If the browser refuses, or nothing happens for three seconds, a `warning` is sent and the state goes back.
 - In browsers without full screen for elements (such as Safari on iPhone), the player fills the page's viewport instead. The × at the top right or Esc

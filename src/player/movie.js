@@ -224,6 +224,8 @@ export class Movie {
    *             ブラウザでは CanvasRenderer の rasterizer()）。省略すると、表示オブジェクトの draw は警告を残して何もしない
    *   fullscreen: スクリプトによる全画面の出入り。省略すると、スクリプトが頼んでも何も起きない（許されていることにはなる）。
    *             allowed: () => 許しているか、screen: () => { width, height }（画面の大きさ）、exit: () => void、
+   *             allowedInteractive?: () => 真なら fullScreenInteractive を許す（AS3 の allowsFullScreenInteractive）、
+   *             restrictKeys?: () => 真なら、スクリプトが fullScreen で入ったときに文字のキーと文字の入力を受け付けない（矢印などは受け付ける）、
    *             enter: (interactive) => { width, height, ratio } | null   全画面に入り始めて、その大きさ (px) を返す。断るなら null。
    *             実際の大きさが決まったときと、利用者が抜けたときは、ホストが setFullscreen を呼ぶ
    *   language: System.capabilities.language の値（'ja' など。既定は 'en'）
@@ -897,7 +899,7 @@ export class Movie {
     }
     const viewport = this.fullscreen.enter(state === 'fullScreenInteractive');
     if (!viewport) return false;
-    this.#keysLimited = state === 'fullScreen';
+    this.#keysLimited = state === 'fullScreen' && this.fullscreen.restrictKeys?.() === true;
     this.#display(state, viewport);
     return true;
   }
