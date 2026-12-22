@@ -43,6 +43,7 @@ as in the real player (scripts that watch the loading progress also work as in t
 - An LZMA-compressed (ZWS) SWF starts playing after the whole file has arrived.
 - When a SWF has streaming sound on its main timeline and the data does not arrive fast enough for the sound, the sound and the playhead stop, as in the real player,
   and resume after 5 more seconds have been buffered. Scripts can change this time with `_soundbuftime` (`SoundMixer.bufferTime` in AS3).
+  This starts at the third frame that has sound. In the real player, the frame where it stops and the moment it resumes vary slightly each time, depending on how the audio device starts.
 - SWFs loaded by scripts (`loadMovie`, `Loader`) are still shown after they have arrived completely.
 
 ActionScript 3 code, links between symbols and classes, and export names for `attachMovie` become available when the playhead first enters the frame that contains them.

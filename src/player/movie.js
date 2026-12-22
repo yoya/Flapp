@@ -27,6 +27,8 @@ import { parseDefineShape } from '../swf/shape.js';
 import { deviceMetrics, editTextToPaths, parseDefineEditText, parseDefineFont, parseDefineFontInfo, parseDefineText, plainText, textToPaths } from '../swf/text.js';
 import { shapeToPaths } from '../shape/paths.js';
 
+const STREAM_START = 3; // 受け取りながら再生するとき、ストリーム音は、音のあるフレームがいくつ目で鳴り始めるか（フレームレートに依らない。実機で確認）
+
 const IDENTITY = Object.freeze({ a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 });
 const PLACE_DEFAULTS = Object.freeze({
   matrix: IDENTITY, cxform: null, ratio: 0, name: '', clipDepth: 0, filters: null, blendMode: 'normal', visible: true, opaqueBackground: null,
@@ -2453,7 +2455,7 @@ export class MovieClip extends DisplayObject {
     this.playing = true;
     this.pendingGoto = 0; // まだ届いていないフレームへの移動（gotoAndStop）の行き先。無ければ 0
     this.waiting = false; // 受け取りながら再生していて、続きを待っているか
-    this.streamed = false; // ストリーム音のあるフレームを再生したか
+    this.streamed = 0; // 再生した、ストリーム音のあるフレームの数
     this.buffering = false; // ストリーム音のデータをためているか（#fillsSoundBuffer）
     this.clipActions = desc.clipActions ?? null;
     this.unloadPending = false; // 取り除かれたが、unload の処理がまだ済んでいない
@@ -2831,12 +2833,12 @@ export class MovieClip extends DisplayObject {
     }
   }
 
-  // 受け取りながら再生しているルートで、ストリーム音のデータをためているところか。音のあるフレームを再生した後で、続きが届いていなければ
+  // 受け取りながら再生しているルートで、ストリーム音のデータをためているところか。音が鳴り始めた後で、続きが届いていなければ、
   // ため始めて、今のフレームから soundBufferTime 秒ぶんのフレームが届くか、全部届くまで続ける。途中で切れると、ためたまま止まる。
   // 止めると、ためるのをやめる。ほかのフレームへ移って再生すると、1 フレームだけ進んでから、また、ためる（どれも実機で確認）。
   #fillsSoundBuffer() {
     const { frames, movie } = this;
-    if (!this.playing || !this.streamed) return (this.buffering = false);
+    if (!this.playing || this.streamed < STREAM_START) return (this.buffering = false);
     if (this.buffering === 'moved') {
       this.buffering = true;
       return false;
@@ -2844,6 +2846,12 @@ export class MovieClip extends DisplayObject {
     const filled = frames.length - this.currentFrame + 1 >= movie.soundBufferTime * movie.frameRate;
     this.buffering = !filled && (this.buffering === true || this.currentFrame >= frames.length);
     return this.buffering;
+  }
+
+  /** 受け取りながら再生していて、ストリーム音が鳴り始めるフレームまでの続きが、まだ届いていないか。 */
+  soundWaits() {
+    const ahead = STREAM_START - this.streamed;
+    return this.frames.partial === true && ahead > 0 && this.frames.length < this.currentFrame + ahead;
   }
 
   // StartSound の音。StartSound2 は、AS3 のクラス名（pkg.Name）に結び付いた音を鳴らす。
@@ -2855,6 +2863,7 @@ export class MovieClip extends DisplayObject {
   #runFrame(n, withActions) {
     this.currentFrame = n;
     if (this.frames.late) this.movie.enterDefinitions(this.frames, n);
+    if (withActions && this.playing && this.frames.stream?.offsets.has(n)) this.streamed++;
     if (withActions) this.scriptPending = true; // AS3: このフレームのスクリプト (addFrameScript) を実行する
     for (const op of this.frames[n - 1]) {
       if (op.op === 'action') {

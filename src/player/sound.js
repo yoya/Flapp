@@ -112,7 +112,8 @@ export class SoundMixer {
       if (current) this.stop((p) => p === current);
       return;
     }
-    clip.streamed = true;
+    // 受け取りながら再生するときは、鳴り始めるまでに続きが途切れるなら、まだ鳴らさない（鳴らしてすぐ止めることになる）。
+    if (!current && clip.soundWaits()) return;
     if (current && current.nextFrame === clip.currentFrame) {
       current.nextFrame = clip.currentFrame + 1;
       this.#extend(current, stream);
