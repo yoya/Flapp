@@ -37,6 +37,9 @@ const MAX_NESTING = 255;
 const DYNAMIC_DEPTH = 16384; // これ以上の深度はスクリプトが作ったクリップ用
 const MAX_TRACES = 10000;
 const MAX_LOADED_BYTES = 1 << 26; // ホストから受け取る読み込みデータの上限（64 MB）
+// 1 回の処理の中で、スクリプトが次のスクリプトを呼び起こしてよい回数。手元の実物の SWF では、多くても 1000 回に届かない。
+const MAX_CHAIN = 100000;
+const ENDLESS_CHAIN = 'scripts are disabled: they keep triggering each other within one frame';
 // クリップイベントのフラグ（PlaceObject2 の CLIPEVENTFLAGS を下位バイトから並べた値）。
 const EVENT = {
   load: 0x01, enterFrame: 0x02, unload: 0x04, mouseMove: 0x08, mouseDown: 0x10, mouseUp: 0x20, keyDown: 0x40, keyUp: 0x80,
@@ -207,6 +210,7 @@ export class Movie {
     return movie;
   }
 
+  #phaseLeft = 0; // 一番外の #framePhase が終わるまでに、あと何本のフレームスクリプトを実行してよいか
   #phaseDepth = 0;
 
   #bitmapPixelBudget;
@@ -1119,13 +1123,23 @@ export class Movie {
     if (EVENT_METHOD[event]) this.#queue.push({ clip, method: EVENT_METHOD[event], removedOk: event === 'unload', last: event === 'unload' });
   }
 
-  /** 待ち行列が空になるまでアクションを実行する。実行中に積まれたものも続けて実行する。 */
+  /**
+   * 待ち行列が空になるまでアクションを実行する。実行中に積まれたものも続けて実行する。
+   * 2 つのフレームが互いに gotoAndStop し合うと、いつまでも空にならない（実機も、同じフレームの中で回り続けて固まる）。
+   * 終わらないスクリプトと同じく、上限を超えたら以後のスクリプトを止める。
+   */
   runActions() {
     const { avm } = this;
     if (!avm) return;
+    let left = this.#initQueue.length + this.#queue.length + MAX_CHAIN;
+    const spent = avm.spent;
     for (;;) {
       const item = this.#initQueue.shift() ?? this.#queue.shift();
       if (!item) break;
+      if ((--left < 0 || avm.spent - spent > avm.maxSteps * 10) && !avm.disabled) {
+        avm.disabled = true;
+        this.warn(ENDLESS_CHAIN);
+      }
       if (item.run) {
         this.#guard(item.run);
         continue;
@@ -1149,12 +1163,12 @@ export class Movie {
   #framePhase() {
     const { avm2 } = this;
     if (this.#phaseDepth >= 16) return; // ハンドラの中の移動がさらに移動を呼ぶ、という入れ子の歯止め
+    if (this.#phaseDepth === 0) this.#phaseLeft = MAX_CHAIN;
     this.#phaseDepth++;
     try {
       this.constructPending(this.stage);
       avm2.display.broadcast('frameConstructed');
-      for (let round = 0; round < 1000; round++) {
-        if (!this.clips.some((clip) => clip.scriptPending)) break;
+      while (this.clips.some((clip) => clip.scriptPending)) {
         // 実行の順序は、このフレームで取り除かれたクリップが先で、あとは表示リストの順（親が先、子は下から上）。
         const pending = this.clips.filter((clip) => clip.scriptPending && clip.removed);
         const collect = (clip) => {
@@ -1162,11 +1176,17 @@ export class Movie {
           for (const child of clip.sortedChildren()) if (child instanceof MovieClip) collect(child);
         };
         collect(this.stage);
+        if (!pending.length) break; // 表示リストから辿れないクリップだけが残った
         for (const clip of pending) {
           if (!clip.scriptPending) continue;
           clip.scriptPending = false;
           const fn = clip.frameScripts?.get(clip.currentFrame);
-          if (!fn || !clip.as3) continue;
+          if (!fn || !clip.as3 || avm2.disabled) continue;
+          if (--this.#phaseLeft < 0) { // 互いに移動し合うフレーム（実機はプレイヤーごと落ちる）。runActions と同じ扱いにする
+            avm2.disabled = true;
+            this.warn(ENDLESS_CHAIN);
+            continue;
+          }
           clip.inFrameScript = true;
           try {
             // this は渡さない。メソッド（FLA が作るフレームスクリプト）はクリップに結び付いていて、無名関数の this はクリップにならない（実機で確認）。

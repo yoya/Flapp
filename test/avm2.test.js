@@ -171,6 +171,12 @@ test('Loader: 画像と AS3 の SWF を読み込んで子にする。unload と 
   assert.ok(loader);
 });
 
+test('互いに gotoAndStop し合うフレームが終わらなければ、スクリプトを止めて再生を続ける', async () => {
+  const movie = await run('as3x-gotoendless', 3);
+  assert.deepEqual(movie.warnings, ['scripts are disabled: they keep triggering each other within one frame']);
+  assert.equal(movie.traces.filter((line) => line.startsWith('enterFrame')).length, 1);
+});
+
 test('Loader: 圧縮された SWF の bytesTotal は、展開後ではなくファイルそのものの大きさ', async () => {
   const network = { load: (r) => readFileSync(new URL(r.url, new URL('fixtures/', import.meta.url))) };
   const size = network.load({ url: 'as3-bytestotal.swf' }).length;

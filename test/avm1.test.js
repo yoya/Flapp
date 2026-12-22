@@ -27,6 +27,27 @@ test('終わらないループは命令数の上限で止まり、以後のス�
   assert.deepEqual(movie.traces, ['before']);
 });
 
+test('互いに gotoAndStop し合うフレームが終わらなければ、スクリプトを止めて再生を続ける', async () => {
+  const gotoFrame = (n) => [0x81, 2, 0, n - 1, 0]; // GotoFrame（止まる）
+  for (const other of [3, 4]) { // 2 フレーム目と行き来する相手
+    const movie = await movieWith([[], [push('frame 2'), Trace, gotoFrame(other)], [gotoFrame(2)], [gotoFrame(2)]]);
+    movie.advance();
+    assert.equal(movie.traces.length > 1000, true);
+    assert.deepEqual(movie.warnings, ['scripts are disabled: they keep triggering each other within one frame']);
+    const { length } = movie.traces;
+    movie.advance();
+    assert.equal(movie.traces.length, length);
+    assert.equal(movie.warnings.length, 1);
+  }
+});
+
+test('連鎖する 1 本 1 本が重いときは、命令数の合計で止まる', async () => {
+  const slow = [push('s', 'x'), DefineLocal]; // 1 回で 2 命令
+  const movie = await movieWith([[], [...Array(400).fill(slow).flat(), [0x81, 2, 0, 2, 0]], [[0x81, 2, 0, 1, 0]]], { avm: { maxSteps: 1000 } });
+  movie.advance();
+  assert.deepEqual(movie.warnings, ['scripts are disabled: they keep triggering each other within one frame']);
+});
+
 test('倍々に伸びる文字列は長さの上限で止まる', async () => {
   // s = "x"; for (;;) s = s + s;
   const body = [push('s'), push('s'), GetVariable, push('s'), GetVariable, Add2, SetVariable];

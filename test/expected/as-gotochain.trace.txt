@@ -1,0 +1,17 @@
+Œx : éŒ¾‚³‚ê‚Ä‚¢‚È‚¢•Ï”‚ğQÆ‚µ‚Ä‚¢‚Ü‚· 'n'
+enterFrame ticks=1 n=0 cur=2
+f2 n=1 ticks=1 cur=2
+f2 after cur=3
+f3 n=1 ticks=1 cur=3
+f2 n=2 ticks=1 cur=2
+f2 after cur=3
+f3 n=2 ticks=1 cur=3
+f2 n=3 ticks=1 cur=2
+f2 after cur=3
+f3 n=3 ticks=1 cur=3
+f2 n=500 ticks=1 cur=2
+f2 n=1000 ticks=1 cur=2
+f2 n=1500 ticks=1 cur=2
+f2 n=2000 ticks=1 cur=2
+enterFrame ticks=2 n=2000 cur=2
+enterFrame ticks=3 n=2000 cur=2

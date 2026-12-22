@@ -96,6 +96,7 @@ export class AVM1 {
     this.maxDepth = maxDepth;
     this.steps = Infinity;
     this.allocations = Infinity;
+    this.spent = 0; // これまでに実行した命令数の合計
     this.depth = 0;
     this.running = false;
     this.registers = [undefined, undefined, undefined, undefined]; // 関数の外と DefineFunction で共有する 4 本
@@ -178,6 +179,7 @@ export class AVM1 {
     } finally {
       this.running = outer;
       if (!outer) {
+        this.spent += this.maxSteps - this.steps;
         this.steps = Infinity;
         this.allocations = Infinity;
       }
