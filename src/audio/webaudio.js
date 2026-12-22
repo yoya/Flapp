@@ -6,9 +6,12 @@
 import { streamSkip } from '../player/sound.js';
 import { decodeADPCM, decodeSound } from './decode.js';
 
-// 続きをつなぐ音は、終わりの HOLD 秒は続きの方で鳴らし、その始めの FADE 秒で入れ替える（同じ波形なので、混ぜても音は変わらない）。
+// 続きをつなぐ音は、終わりの HOLD 秒（MP3 では、もう少し長い。holdOf）は続きの方で鳴らし、その始めの FADE 秒で入れ替える（同じ波形なので、混ぜても音は変わらない）。
 // 端までそのまま鳴らしてつなぐと、境目が出力のサンプルの間に来たときに、1 サンプルだけ抜けるか重なって、雑音になる。
 const HOLD = 0.005, FADE = 0.003;
+// MP3 では、さらに手前でつなぐ。Safari の復号の結果は、末尾のこのサンプル数（復号器の遅れの分）が、いつも無音になる。
+const MP3_TAIL = 529;
+const holdOf = (sound) => HOLD + (sound.format === 'mp3' ? MP3_TAIL / sound.rate : 0);
 
 export class WebAudioOutput {
   #buffers = new WeakMap(); // サウンド → AudioBuffer、または復号中の Promise
@@ -141,7 +144,7 @@ export class WebAudioOutput {
         // 続きを、サンプルの単位でずれないようにつなぐため、始める時刻を決めて鳴らす。
         const when = ctx.currentTime + 0.01;
         handle.zero = when - options.offset;
-        if (buffer) this.#schedule(handle, buffer, when, inPoint + options.offset);
+        if (buffer) this.#schedule(handle, buffer, when, inPoint + options.offset, holdOf(sound));
         return;
       }
       const source = ctx.createBufferSource();
@@ -175,16 +178,17 @@ export class WebAudioOutput {
     const buffer = await this.#buffer(sound, true);
     await handle.begun;
     if (!buffer || handle.stopped) return;
-    const when = handle.zero + time - HOLD;
+    const hold = holdOf(sound);
+    const when = handle.zero + time - hold;
     const late = Math.max(0, this.context.currentTime - when);
-    this.#schedule(handle, buffer, when + late, inPoint - HOLD + late, true);
+    this.#schedule(handle, buffer, when + late, inPoint - hold + late, hold, true);
   }
 
-  // buffer の from 秒から後を、時刻 when から鳴らす（fadeIn なら、前の音と入れ替えながら）。start の offset は、サンプルの単位に
+  // buffer の from 秒から後を、終わりの hold 秒を残して、時刻 when から鳴らす（fadeIn なら、前の音と入れ替えながら）。start の offset は、サンプルの単位に
   // 丸められるので、その分だけ時刻の方をずらす。
-  #schedule(handle, buffer, when, from, fadeIn = false) {
+  #schedule(handle, buffer, when, from, hold, fadeIn = false) {
     const offset = Math.ceil(from * buffer.sampleRate - 1e-3) / buffer.sampleRate;
-    const seconds = buffer.duration - HOLD - offset;
+    const seconds = buffer.duration - hold - offset;
     if (seconds <= 0) return;
     const source = this.context.createBufferSource();
     source.buffer = buffer;
@@ -194,7 +198,7 @@ export class WebAudioOutput {
       fade.gain.setValueAtTime(0, when);
       fade.gain.linearRampToValueAtTime(1, when + FADE);
     }
-    const end = when - from + buffer.duration - HOLD;
+    const end = when - from + buffer.duration - hold;
     fade.gain.setValueAtTime(1, Math.max(end, when + FADE));
     fade.gain.linearRampToValueAtTime(0, Math.max(end, when + FADE) + FADE);
     source.onended = () => { fade.disconnect(); handle.sources.delete(source); };

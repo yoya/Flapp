@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { decodeADPCM, decodeSound, scanMP3 } from '../src/audio/decode.js';
+import { WebAudioOutput } from '../src/audio/webaudio.js';
 import { Movie } from '../src/player/movie.js';
 import { parseSWF } from '../src/swf/parse.js';
 import { parseDefineSound, parseStartSound } from '../src/swf/sound.js';
@@ -211,4 +212,20 @@ test('受け取りながら再生する間のストリーム音: 続きを待つ
   await tick(3);
   assert.equal(movie.root.currentFrame, 7);
   assert.deepEqual(calls, ['play 2', 'stop 4', 'play 5']);
+});
+
+test('WebAudioOutput: MP3 の続きは、復号の結果の末尾 529 サンプル（Safari では無音）より手前でつなぐ', async (t) => {
+  const started = [];
+  const node = () => ({ gain: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect: (to) => to, disconnect() {}, start: (...a) => started.push(a) });
+  const context = { state: 'running', currentTime: 0, createAnalyser: node, createGain: node, createChannelSplitter: node, createChannelMerger: node, createBufferSource: node };
+  globalThis.OfflineAudioContext = class { decodeAudioData = async () => ({ duration: 1, sampleRate: 44100 }); };
+  t.after(() => { delete globalThis.OfflineAudioContext; });
+  const output = new WebAudioOutput(context);
+  const mp3 = () => ({ format: 'mp3', rate: 44100, seekSamples: 0, data: new Uint8Array(4) });
+  const handle = output.play(mp3(), { offset: 0, inPoint: 0, loops: 1, volume: { ll: 1, lr: 0, rl: 0, rr: 1 }, open: true });
+  await output.append(handle, mp3(), { time: 1, inPoint: 0.3 });
+  const [[when, offset, seconds], [nextWhen, nextOffset]] = started;
+  assert.ok(offset + seconds <= 1 - 529 / 44100); // 無音の部分は鳴らさない
+  assert.ok(nextWhen < when + seconds); // 前の音が終わる前に、続きが始まる
+  assert.ok(Math.abs((nextWhen - when) - (1 - 0.3 + nextOffset)) < 1e-9); // 続きは、前の音の同じ位置に重なる
 });
