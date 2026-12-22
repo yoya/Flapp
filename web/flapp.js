@@ -11,9 +11,10 @@
 // 属性: src（SWF の URL）、trust（付けると、信用する SWF として動かす。付けなければ、通信もページの移動もしない）、
 //       allow-networking / allow-origins / credentials / allow-navigation（信用するときの通信の決まり。trustedHttp の policy）、
 //       encoding（SWF 5 以前の文字コード。既定はブラウザの言語から）、match-player（実機と同じに映さないものを映さない）、
+//       streaming（付けると、src の SWF を、全部届くのを待たずに、届いた分から再生する）、
 //       flash-lite（FSCommand2 を Flash Lite として実行し、fscommand2 のイベントで知らせる。detail.result に結果を入れる）。
 // プロパティ: movie（再生中の Movie）、メソッド: load(url か bytes, { label })、stop()。
-// イベント: trace（detail に文字列）、warning、error、loaded。画面の大きさは SWF のステージの大きさ（CSS で変えられる）。
+// イベント: trace（detail に文字列）、warning、error、loaded（再生を始めたとき。streaming では、まだ全部は届いていないことがある）。画面の大きさは SWF のステージの大きさ（CSS で変えられる）。
 // 入力は、マウスかタッチ（タップはクリック、なぞるとドラッグ）と、キー（要素をクリックして選んでいる間）。音は、ページを最初にクリックするかキーを押した後から鳴る。
 // ステージが画面より広ければ、縦横の比のまま、幅に収まるように縮めて表示する（スマートフォン）。
 import { Movie } from '../src/player/movie.js';
@@ -276,7 +277,8 @@ export class FlappPlayer extends HTMLElement {
   #renderer = new CanvasRenderer(this.#canvas);
   #timer = 0;
   #generation = 0; // load のたびに増やし、古い読み込みの続きを捨てる
-  #source = null; // { bytes, label, base }（属性を変えたときに読み直す）
+  #source = null; // { bytes, label, base }（属性を変えたときに読み直す。streaming で読んだときは、bytes が無い）
+  #abort = null; // streaming で受け取っている通信（AbortController）
   #lastInput = -Infinity; // 最後の利用者の操作（クリック・キー）の時刻
   #visible = true; // 画面の中に見えているか（見えていなければ、1 秒に 2 回だけ進める）
   movie = null;
@@ -324,6 +326,7 @@ export class FlappPlayer extends HTMLElement {
   attributeChangedCallback(name, old, value) {
     if (!this.isConnected || old === value) return;
     if (name === 'src') this.#fetch();
+    else if (this.#source && !this.#source.bytes) this.#fetch(); // streaming: バイト列は残していないので、取り直す
     else if (this.#source) this.load(this.#source.bytes, { label: this.#source.label, base: this.#source.base });
   }
 
@@ -332,9 +335,17 @@ export class FlappPlayer extends HTMLElement {
     if (!src) return;
     const url = new URL(src, location.href).href;
     const generation = ++this.#generation;
+    const abort = this.hasAttribute('streaming') ? new AbortController() : null;
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: abort?.signal });
       if (!res.ok) throw new Error(`${src}: HTTP ${res.status}`);
+      if (abort) {
+        if (generation !== this.#generation) { abort.abort(); return; }
+        // HTTP の圧縮があると、Content-Length は届くバイト列の大きさと合わないので、分からないことにする。
+        const size = res.headers.has('Content-Encoding') ? undefined : Number(res.headers.get('Content-Length')) || undefined;
+        await this.#play({ label: src, base: url, abort }, (options) => Movie.stream(res.body, { ...options, size }));
+        return;
+      }
       const bytes = await res.arrayBuffer();
       if (generation === this.#generation) await this.load(bytes, { label: src, base: url });
     } catch (e) {
@@ -345,9 +356,15 @@ export class FlappPlayer extends HTMLElement {
   /** SWF のバイト列（または URL）を読んで、最初から再生する。base は、相対 URL の基準（URL から読んだときの、その SWF の URL）。 */
   async load(source, { label = '', base } = {}) {
     if (typeof source === 'string') { this.setAttribute('src', source); return; }
+    await this.#play({ bytes: source, label, base }, (options) => Movie.load(source, options));
+  }
+
+  // open(Movie のオプション) でムービーを作って、最初から再生する。abort は、受け取りながら再生するときの通信（stop で止める）。
+  async #play({ bytes, label, base, abort = null }, open) {
     this.stop();
     const generation = ++this.#generation;
-    this.#source = { bytes: source, label, base };
+    this.#source = { bytes, label, base };
+    this.#abort = abort;
     const trace = (text) => { this.dispatchEvent(new CustomEvent('trace', { detail: text })); };
     // 信用するときの通信の決まり（属性）。allow-networking: all | internal | none、allow-origins: 許すオリジンを空白で区切って並べる
     // （* か省略なら、どこでも）、credentials: same-origin | omit | include、allow-navigation: gesture | always。
@@ -370,7 +387,7 @@ export class FlappPlayer extends HTMLElement {
     });
     let movie;
     try {
-      movie = await Movie.load(source, {
+      movie = await open({
         trace, audio: audioOutput(), video, vp6: loadVP6, media, network: http?.network, storage: http ? trustedStorage(label || base || '') : undefined,
         onRequest: ({ kind, url }) => { if (!http) this.dispatchEvent(new CustomEvent('trace', { detail: `[${kind}] ${url}（信用していないので、開きも読みもしません）` })); },
         matchPlayer: this.hasAttribute('match-player'), rasterize: this.#renderer.rasterizer(), decodeImage,
@@ -384,11 +401,11 @@ export class FlappPlayer extends HTMLElement {
         } : undefined,
       });
     } catch (e) {
-      this.dispatchEvent(new CustomEvent('error', { detail: e.message }));
+      if (!abort?.signal.aborted) this.dispatchEvent(new CustomEvent('error', { detail: e.message }));
       return;
     }
-    if (generation !== this.#generation) return; // 読み込み中に、別の SWF が指定された
     await this.#renderer.prepare(movie);
+    if (generation !== this.#generation) { abort?.abort(); return; } // 読み込み中に、別の SWF が指定されたか、止められた
     this.movie = movie;
     this.#draw();
     this.dispatchEvent(new CustomEvent('loaded', { detail: { version: movie.version, frameRate: movie.frameRate } }));
@@ -407,6 +424,8 @@ export class FlappPlayer extends HTMLElement {
   stop() {
     clearTimeout(this.#timer);
     this.#generation++;
+    this.#abort?.abort();
+    this.#abort = null;
     this.movie?.saveSharedObjects();
     this.movie = null;
   }
@@ -421,13 +440,14 @@ export class FlappPlayer extends HTMLElement {
 }
 customElements.define('flapp-player', FlappPlayer);
 
-/** target（要素か、その中に <flapp-player> を作る入れ物）に SWF を埋め込む。<flapp-player> を返す。options: trust、encoding、matchPlayer、flashLite。 */
-export function embed(target, src, { trust = false, encoding, matchPlayer = false, flashLite = false } = {}) {
+/** target（要素か、その中に <flapp-player> を作る入れ物）に SWF を埋め込む。<flapp-player> を返す。options: trust、encoding、matchPlayer、flashLite、streaming。 */
+export function embed(target, src, { trust = false, encoding, matchPlayer = false, flashLite = false, streaming = false } = {}) {
   const el = target instanceof FlappPlayer ? target : document.createElement('flapp-player');
   if (trust) el.setAttribute('trust', '');
   if (encoding) el.setAttribute('encoding', encoding);
   if (matchPlayer) el.setAttribute('match-player', '');
   if (flashLite) el.setAttribute('flash-lite', '');
+  if (streaming) el.setAttribute('streaming', '');
   if (!(target instanceof FlappPlayer)) target.append(el);
   el.setAttribute('src', src);
   return el;

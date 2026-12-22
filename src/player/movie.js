@@ -245,6 +245,7 @@ export class Movie {
   #arrived = []; // 受け取って準備も済んだが、まだ足していないフレーム（readFrames の結果と、準備した定義 prepared）
   #images = new Map(); // 受け取りながら展開したビットマップの定義（キャラクタ ID → 定義）
   #tables; // 受け取った JPEGTables
+  prepareBitmap; // (定義) => Promise。受け取りながら再生するときに、画像を、出てくるフレームより先に描ける形にする（描画側の prepare が入れる）
 
   /** 受け取りと準備の終わり。まだ足していないフレームは、次の advance() で足す。失敗しても拒否にはならない（警告になる）。 */
   received = Promise.resolve();
@@ -275,6 +276,7 @@ export class Movie {
           this.#images.set(def.id, def);
           prepared.set(tag, def);
           await this.#decodeBitmap(def, tag, this.#tables);
+          await this.prepareBitmap?.(def);
         } else if (tag.code === 57 || tag.code === 71) {
           const imported = { imports: [parseImportAssets(tag, lib.legacy !== null)], dictionary: new Map(), exports: new Map() };
           prepared.set(tag, imported);

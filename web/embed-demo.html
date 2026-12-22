@@ -5,7 +5,7 @@
 <title>Flapp: SWF を埋め込む</title>
 <style>body { font: 14px/1.5 sans-serif; margin: 16px; } flapp-player { border: 1px solid #888; }</style>
 <h1>SWF を埋め込む</h1>
-<p>この文章の中に、SWF を直接置いています（<code>?swf=</code> で別の SWF、<code>&amp;trust</code> で信用する SWF として動かします）。</p>
+<p>この文章の中に、SWF を直接置いています（<code>?swf=</code> で別の SWF、<code>&amp;trust</code> で信用する SWF として、<code>&amp;streaming</code> で届いた分から再生します）。</p>
 <flapp-player id="player"></flapp-player>
 <pre id="log"></pre>
 <script type="module">
@@ -15,5 +15,6 @@
   const log = document.getElementById('log');
   for (const type of ['trace', 'warning', 'error']) el.addEventListener(type, (e) => { log.textContent += `[${type}] ${e.detail}\n`; });
   if (q.has('trust') && q.get('trust') !== '0') el.setAttribute('trust', '');
+  if (q.has('streaming')) el.setAttribute('streaming', '');
   el.setAttribute('src', q.get('swf') ?? '../test/fixtures/text.swf');
 </script>

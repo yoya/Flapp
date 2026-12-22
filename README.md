@@ -68,8 +68,19 @@ ES モジュールを読むので、ファイルではなく http で配信し�
 ```
 
 - 属性: `src`（SWF の URL）、`trust`（付けると、信用する SWF として動かします。付けなければ、通信もページの移動もしません。下の「ブラウザで再生する」を参照）、
-  `encoding`（SWF 5 以前の文字コード。省略するとブラウザの言語から決めます）、`match-player`（実機が映さないものを映さない）。
-  `src` や `trust` を変えると、読み直します。
+  `encoding`（SWF 5 以前の文字コード。省略するとブラウザの言語から決めます）、`match-player`（実機が映さないものを映さない）、
+  `streaming`（届いた分から再生する）。`src` や `trust` を変えると、読み直します。
+- `streaming` を付けると、`src` の SWF を、全部届くのを待たずに、届いたフレームから再生します。まだ届いていないフレームの手前では、
+  実機と同じく、届くまで待ちます（読み込みの進み具合を見るスクリプトも、実機と同じに動きます）。付けなければ、全部届いてから再生を始めます。
+
+  ```html
+  <flapp-player src="movie.swf" streaming></flapp-player>
+  ```
+
+  - 途中で通信が切れると、`warning` のイベントを残して、届いた最後のフレームで止まります。
+  - LZMA 圧縮 (ZWS) の SWF は、全部届いてから再生を始めます。メインのタイムラインにストリーム音がある SWF は、その音が始まるフレームの手前で、
+    全部届くまで待ちます。
+  - スクリプトが読み込む SWF（`loadMovie`、`Loader`）は、これまでどおり、全部届いてから表示します。
 - `trust` を付けたときの通信は、次の属性で絞れます（どれも省略すると、実機と同じく許します）。
   - `allow-networking`: `all`（既定）、`internal`（読み込みだけで、ページの移動をしない）、`none`（どちらもしない）。実機の `allowNetworking` と同じ段階です。
   - `allow-origins`: 通信してよいオリジンを空白で区切って並べます（例: `allow-origins="https://cdn.example https://api.example"`）。`*` か省略なら、どこでも。
@@ -84,11 +95,11 @@ ES モジュールを読むので、ファイルではなく http で配信し�
   置いてください（スクリプトはそのページのオリジンで動きます）。
 - 大きさは SWF のステージの大きさです（CSS で変えられます）。マウスの動きとボタンを伝え、キーは要素をクリックして選んでいる間だけ伝えます。
   音は、ページを最初にクリックするかキーを押した後から鳴ります。
-- イベント: `trace`（`event.detail` に `trace()` の文字列、信用しないときは、スクリプトが要求した URL も）、`warning`、`error`、`loaded`。
+- イベント: `trace`（`event.detail` に `trace()` の文字列、信用しないときは、スクリプトが要求した URL も）、`warning`、`error`、`loaded`（再生を始めたとき）。
   `element.movie` が再生中の `Movie` です。`element.load(bytes, { label })` でバイト列から読めます。`element.stop()` で止めます。
-- スクリプトからは、`import { embed } from './web/flapp.js'; embed(document.body, 'movie.swf', { trust: false })` でも置けます。
+- スクリプトからは、`import { embed } from './web/flapp.js'; embed(document.body, 'movie.swf', { trust: false, streaming: true })` でも置けます。
 
-動く例は [web/embed-demo.html](web/embed-demo.html) です（`?swf=` で別の SWF、`&trust` で信用する SWF として動かします）。
+動く例は [web/embed-demo.html](web/embed-demo.html) です（`?swf=` で別の SWF、`&trust` で信用する SWF として、`&streaming` で届いた分から再生します）。
 
 ## ブラウザで再生する
 

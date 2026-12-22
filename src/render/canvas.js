@@ -139,7 +139,8 @@ export class CanvasRenderer {
   }
 
   /**
-   * JPEG / PNG / GIF のビットマップを復号する。これを待たずに描くと、それらの塗りは描かれない。
+   * JPEG / PNG / GIF のビットマップを復号する。これを待たずに描くと、それらの塗りは描かれない。Movie.stream のムービーでは、
+   * 後から届く画像も、それを使うフレームを足す前に復号するようになる。
    * @param {import('../player/movie.js').Movie} movie
    */
   async prepare(movie) {
@@ -157,15 +158,16 @@ export class CanvasRenderer {
       }
       return w;
     };
-    for (const def of movie.dictionary.values()) {
-      if (def.type !== 'bitmap' || !def.encoded || this.bitmaps.has(def)) continue;
+    movie.prepareBitmap = async (def) => {
+      if (def.type !== 'bitmap' || !def.encoded || this.bitmaps.has(def)) return;
       try {
         const image = await createImageBitmap(new Blob([def.encoded.bytes], { type: def.encoded.type }));
         this.bitmaps.set(def, def.alpha ? withAlpha(image, def.alpha) : image);
       } catch (e) {
         movie.warn(`bitmap ${def.id} cannot be decoded: ${e.message}`);
       }
-    }
+    };
+    for (const def of movie.dictionary.values()) await movie.prepareBitmap(def);
   }
 
   /**

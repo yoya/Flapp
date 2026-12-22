@@ -1,6 +1,8 @@
 // 埋め込み（web/flapp.js）の、信用する SWF の通信と保存の決まり。ブラウザの代わりに、必要なものだけを用意して確かめる。
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { parseSWF } from '../src/swf/parse.js';
 
 globalThis.HTMLElement ??= class {};
 globalThis.customElements ??= { define() {} };
@@ -157,4 +159,129 @@ test('画面のキーボード: beforeinput の文字・削除・改行を、ム
   assert.equal(fire(area, 'beforeinput', { inputType: 'insertCompositionText', data: 'か', isComposing: true }).defaultPrevented, false);
   assert.equal(fire(area, 'beforeinput', { inputType: 'insertFromPaste', data: 'x' }).defaultPrevented, false); // 貼り付けは paste のイベントで受ける
   assert.deepEqual(log, []);
+});
+
+// --- <flapp-player>。ブラウザの代わりに、描いても何も起きない canvas と、手で進めるタイマーを使う ---
+const { FlappPlayer } = await import('../web/flapp.js');
+const settle = () => new Promise((resolve) => { setImmediate(() => setTimeout(resolve, 20)); });
+const PROGRESS = readFileSync(new URL('fixtures/as-streamprogress.swf', import.meta.url));
+
+// 要素を 1 つ作る。fetch は、requests に { url, signal, give, close } を積んで、give したバイト列を本文として返す。
+async function playerSetup(t, headers = {}) {
+  const saved = Object.fromEntries(['document', 'window', 'location', 'fetch', 'AudioContext', 'OffscreenCanvas', 'addEventListener'].map((k) => [k, globalThis[k]]));
+  t.after(() => Object.assign(globalThis, saved));
+  const anything = () => new Proxy(() => {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : key === 'then' ? undefined : anything()), apply: () => anything(), set: () => true });
+  const element = () => Object.assign(new EventTarget(), { style: {}, setAttribute() {}, append() {}, after() {}, getContext: anything });
+  globalThis.document = { createElement: element, querySelectorAll: () => [] };
+  globalThis.window = new EventTarget();
+  globalThis.addEventListener = () => {};
+  globalThis.location = new URL('https://page.example/index.html');
+  globalThis.AudioContext = class { state = 'running'; createAnalyser() { return { connect() {} }; } };
+  globalThis.OffscreenCanvas = class { getContext() { return anything(); } };
+  const requests = [];
+  globalThis.fetch = async (url, { signal } = {}) => {
+    let body;
+    const stream = new ReadableStream({ start: (c) => { body = c; } });
+    signal?.addEventListener('abort', () => body.error(signal.reason));
+    requests.push({ url: String(url), signal, give: (b) => body.enqueue(new Uint8Array(b)), close: () => body.close() });
+    return new Response(stream, { headers });
+  };
+  const events = [];
+  const attributes = new Map();
+  // 要素の土台（HTMLElement）は、このファイルの先頭で空のクラスにしてあるので、使う分だけを足す。
+  const target = new EventTarget();
+  const base = {
+    isConnected: true, attachShadow: () => ({ append() {} }),
+    addEventListener: (...args) => target.addEventListener(...args),
+    dispatchEvent: (e) => { events.push([e.type, e.detail]); return true; },
+    hasAttribute: (name) => attributes.has(name), getAttribute: (name) => attributes.get(name) ?? null,
+    setAttribute(name, value) { const old = attributes.get(name) ?? null; attributes.set(name, value); if (FlappPlayer.observedAttributes.includes(name)) this.attributeChangedCallback(name, old, value); },
+  };
+  const before = Object.getOwnPropertyDescriptors(HTMLElement.prototype);
+  Object.assign(HTMLElement.prototype, base);
+  t.after(() => { for (const key of Object.keys(base)) if (before[key]) Object.defineProperty(HTMLElement.prototype, key, before[key]); else delete HTMLElement.prototype[key]; });
+  const el = new FlappPlayer();
+  t.after(() => el.stop());
+  return { el, requests, events, of: (type) => events.filter(([k]) => k === type) };
+}
+const firstFrame = (await parseSWF(PROGRESS)).tags.find((tag) => tag.code === 1).offset + 2;
+
+test('<flapp-player streaming>: 全部届く前に再生を始めて、残りを届いた分から足す', async (t) => {
+  const { el, requests, of } = await playerSetup(t, { 'Content-Length': String(PROGRESS.length) });
+  el.setAttribute('streaming', '');
+  el.setAttribute('src', 'movie.swf');
+  await settle();
+  assert.equal(requests[0].url, 'https://page.example/movie.swf');
+  assert.equal(of('loaded').length, 0);
+  requests[0].give(PROGRESS.subarray(0, firstFrame));
+  await settle();
+  assert.equal(of('loaded').length, 1);
+  const { movie } = el;
+  assert.deepEqual([movie.loading, movie.loadedSize, movie.fileSize], [true, firstFrame, PROGRESS.length]);
+  requests[0].give(PROGRESS.subarray(firstFrame));
+  requests[0].close();
+  await movie.received;
+  movie.advance();
+  assert.deepEqual([movie.loading, movie.loadedSize], [false, PROGRESS.length]);
+  assert.equal(of('error').length, 0);
+});
+
+test('<flapp-player>: streaming が無ければ、全部届いてから再生を始める', async (t) => {
+  const { el, requests, of } = await playerSetup(t);
+  el.setAttribute('src', 'movie.swf');
+  await settle();
+  requests[0].give(PROGRESS.subarray(0, firstFrame));
+  await settle();
+  assert.deepEqual([el.movie, of('loaded').length, requests[0].signal], [null, 0, undefined]);
+  requests[0].give(PROGRESS.subarray(firstFrame));
+  requests[0].close();
+  await settle();
+  assert.deepEqual([of('loaded').length, el.movie.loading], [1, false]);
+});
+
+test('<flapp-player streaming>: 止めるか読み直すと、受け取りも止める。止めたことは、エラーにしない', async (t) => {
+  const { el, requests, of } = await playerSetup(t);
+  el.setAttribute('streaming', '');
+  el.setAttribute('src', 'a.swf');
+  await settle();
+  el.stop(); // 最初のフレームが届く前
+  await settle();
+  assert.deepEqual([requests[0].signal.aborted, el.movie], [true, null]);
+  el.setAttribute('src', 'b.swf');
+  await settle();
+  requests[1].give(PROGRESS.subarray(0, firstFrame));
+  await settle();
+  const first = el.movie;
+  assert.ok(first);
+  el.setAttribute('trust', ''); // 属性を変えると、取り直す
+  await settle();
+  assert.deepEqual(requests.map((r) => r.url.split('/').pop()), ['a.swf', 'b.swf', 'b.swf']);
+  requests[2].give(PROGRESS);
+  requests[2].close();
+  await settle();
+  assert.equal(requests[1].signal.aborted, true);
+  assert.ok(el.movie && el.movie !== first);
+  el.stop();
+  assert.equal(of('error').length, 0);
+});
+
+test('<flapp-player streaming>: HTTP の圧縮があれば、Content-Length を SWF の大きさとして使わない', async (t) => {
+  const { el, requests } = await playerSetup(t, { 'Content-Length': '100', 'Content-Encoding': 'gzip' });
+  el.setAttribute('streaming', '');
+  el.setAttribute('src', 'movie.swf');
+  await settle();
+  requests[0].give(PROGRESS.subarray(0, firstFrame));
+  await settle();
+  assert.equal(el.movie.fileSize, 0);
+});
+
+test('<flapp-player streaming>: SWF でなければ、error のイベント', async (t) => {
+  const { el, requests, of } = await playerSetup(t);
+  el.setAttribute('streaming', '');
+  el.setAttribute('src', 'movie.swf');
+  await settle();
+  requests[0].give(Buffer.from('<!doctype html><p>not found</p>'));
+  requests[0].close();
+  await settle();
+  assert.deepEqual([of('error').length, of('loaded').length, el.movie], [1, 0, null]);
 });

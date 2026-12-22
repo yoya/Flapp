@@ -63,8 +63,19 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
 ```
 
 - Attributes: `src` (the SWF URL), `trust` (when present, the SWF is played as a trusted SWF; when absent, it does no network access and no page navigation; see "Playing in the browser" below),
-  `encoding` (the character encoding for SWF 5 and earlier; by default it is chosen from the browser's language), and `match-player` (do not show what the real player does not show).
-  Changing `src` or `trust` loads the SWF again.
+  `encoding` (the character encoding for SWF 5 and earlier; by default it is chosen from the browser's language), `match-player` (do not show what the real player does not show),
+  and `streaming` (play from the part that has arrived). Changing `src` or `trust` loads the SWF again.
+- With `streaming`, the SWF in `src` is played from the frames that have arrived, without waiting for the whole file. Playback waits before a frame that has not arrived yet,
+  as in the real player (scripts that watch the loading progress also work as in the real player). Without it, playback starts after the whole file has arrived.
+
+  ```html
+  <flapp-player src="movie.swf" streaming></flapp-player>
+  ```
+
+  - If the connection is lost partway, a `warning` event is sent and playback stops at the last frame that arrived.
+  - An LZMA-compressed (ZWS) SWF starts playing after the whole file has arrived. A SWF with streaming sound on its main timeline waits, just before the frame where that sound starts,
+    until the whole file has arrived.
+  - SWFs loaded by scripts (`loadMovie`, `Loader`) are still shown after they have arrived completely.
 - With `trust`, network access can be narrowed with these attributes (when omitted, all are allowed, as in the real player):
   - `allow-networking`: `all` (default), `internal` (loading only, no page navigation), or `none` (neither). The same levels as the real player's `allowNetworking`.
   - `allow-origins`: the origins that may be reached, separated by spaces (for example, `allow-origins="https://cdn.example https://api.example"`). `*` or omitted means any origin.
@@ -79,11 +90,11 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
   the element inside an `<iframe sandbox>` on a different origin (the script then runs under that page's origin).
 - The size is the SWF's stage size (it can be changed with CSS). Mouse movement and buttons are passed on; keys are passed on only while the element has been clicked and is selected.
   Sound plays after the page is first clicked or a key is pressed.
-- Events: `trace` (`event.detail` holds the string from `trace()`; when not trusted, also the URL the script requested), `warning`, `error`, and `loaded`.
+- Events: `trace` (`event.detail` holds the string from `trace()`; when not trusted, also the URL the script requested), `warning`, `error`, and `loaded` (when playback starts).
   `element.movie` is the `Movie` being played. `element.load(bytes, { label })` loads from bytes. `element.stop()` stops it.
-- From a script, you can also place one with `import { embed } from './web/flapp.js'; embed(document.body, 'movie.swf', { trust: false })`.
+- From a script, you can also place one with `import { embed } from './web/flapp.js'; embed(document.body, 'movie.swf', { trust: false, streaming: true })`.
 
-A working example is [web/embed-demo.html](web/embed-demo.html) (use `?swf=` for another SWF, and `&trust` to play it as a trusted SWF).
+A working example is [web/embed-demo.html](web/embed-demo.html) (use `?swf=` for another SWF, `&trust` to play it as a trusted SWF, and `&streaming` to play it as it arrives).
 
 ## Playing in the browser
 
