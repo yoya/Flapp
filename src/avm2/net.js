@@ -231,7 +231,8 @@ export function installNet(vm, movie) {
     name: 'flash.display::LoaderInfo', base: c.EventDispatcher,
     getters: {
       url: (self) => (info(self).root ? movie.url ?? '' : info(self).url ?? null), loaderURL: () => movie.url ?? '',
-      bytesLoaded: (self) => (info(self).root ? movie.fileLength : info(self).size ?? 0), bytesTotal: (self) => (info(self).root ? movie.fileLength : info(self).size ?? 0),
+      // 大きさは、圧縮された SWF でも、ファイルそのものの大きさ（AS1 / AS2 の getBytesTotal は展開後の大きさ。実機で確認）。
+      bytesLoaded: (self) => (info(self).root ? movie.fileSize : info(self).size ?? 0), bytesTotal: (self) => (info(self).root ? movie.fileSize : info(self).size ?? 0),
       width: (self) => ready(self, info(self).root ? stageSize('x') : info(self).width), height: (self) => ready(self, info(self).root ? stageSize('y') : info(self).height),
       frameRate: (self) => swfOnly(self, (swf) => swf.frameRate), swfVersion: (self) => swfOnly(self, (swf) => swf.version),
       actionScriptVersion: (self) => swfOnly(self, (swf) => swf.actionScriptVersion),
@@ -253,7 +254,7 @@ export function installNet(vm, movie) {
     loaded = true;
     if (!rootInfo) return;
     display.send(rootInfo, c.Event, ['init']);
-    display.send(rootInfo, c.ProgressEvent, ['progress', false, false, movie.fileLength, movie.fileLength]);
+    display.send(rootInfo, c.ProgressEvent, ['progress', false, false, movie.fileSize, movie.fileSize]);
     display.send(rootInfo, c.Event, ['complete']);
   };
   const contentInfo = (self) => (self.contentInfo ??= loaderInfo({ root: false, loader: self }));
@@ -281,9 +282,9 @@ export function installNet(vm, movie) {
       if (self.loadId !== id) return;
       if (!content) return ioError(target, url, 2124, `Loaded file is an unknown type. URL: ${url}`);
       const inf = info(target);
-      Object.assign(inf, { url, size: content.size });
+      Object.assign(inf, { url, size: bytes.length });
       display.dispatch(target, vm.construct(c.Event, ['open']));
-      display.dispatch(target, vm.construct(c.ProgressEvent, ['progress', false, false, content.size, content.size]));
+      display.dispatch(target, vm.construct(c.ProgressEvent, ['progress', false, false, bytes.length, bytes.length]));
       let obj;
       if (content.bitmap) {
         const { width, height, encoded } = content.bitmap;

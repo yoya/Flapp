@@ -27,6 +27,7 @@
 //   「// framelabel: 名前 frame=F」は、メインタイムラインの F フレーム目に FrameLabel タグを書く。
 //   「// binary: クラス名 text=文字列」は、そのクラスに結び付いたバイナリデータ（DefineBinaryData。中身は文字列の UTF-8、空白は含められない）を作る。
 //   「// network」は、FileAttributes の UseNetwork を立てる（ローカルの SWF からネットワークへ送れるようにする）。
+//   「// zlib」は、SWF を zlib で圧縮する。
 //   「// unverified: 理由」は、実機と照合できないテスト。SWF の名前が as3x-*.swf になる（期待値は test/avm2.test.js に書く）。
 // スクリプトは有限回の trace で終わるように書く。
 import { execFileSync } from 'node:child_process';
@@ -204,6 +205,7 @@ ${members}
   const base = join(dir, 'base.swf');
   writeFileSync(base, swf({
     version: 15,
+    zlib: /^\/\/ zlib\b/m.test(source),
     ...(stageSize ? { width: Number(stageSize[1]), height: Number(stageSize[2]) } : {}),
     frames,
     tags: [

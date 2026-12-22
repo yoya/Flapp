@@ -233,7 +233,8 @@ export class Movie {
     this.version = swf.version;
     this.encoding = encoding;
     this.legacy = swf.version < 6 ? new LegacyText(encoding) : null; // SWF 5 以前の文字列の扱い
-    this.fileLength = swf.fileLength;
+    this.fileLength = swf.fileLength; // 展開後の大きさ（AS1 / AS2 の getBytesTotal）
+    this.fileSize = swf.fileSize; // ファイルそのものの大きさ（AS3 の loaderInfo.bytesTotal）
     this.frameSize = swf.frameSize; // twips
     this.frameRate = swf.frameRate;
     this.warnings = [...swf.warnings];

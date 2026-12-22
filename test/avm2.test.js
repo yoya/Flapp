@@ -171,6 +171,14 @@ test('Loader: 画像と AS3 の SWF を読み込んで子にする。unload と 
   assert.ok(loader);
 });
 
+test('Loader: 圧縮された SWF の bytesTotal は、展開後ではなくファイルそのものの大きさ', async () => {
+  const network = { load: (r) => readFileSync(new URL(r.url, new URL('fixtures/', import.meta.url))) };
+  const size = network.load({ url: 'as3-bytestotal.swf' }).length;
+  const movie = await run('as3x-loaderbytes', 6, { network });
+  assert.equal(movie.traces[0], `loader progress ${size} ${size}`);
+  assert.deepEqual(movie.warnings, []);
+});
+
 test('Loader で読んだ画像の bitmapData は、ホストの decodeImage で画素になる（アルファの無い画像は不透明）', async () => {
   const assets = new URL('../tools/assets/', import.meta.url);
   const network = { load: (req) => readFileSync(new URL(req.url.split('/').pop(), assets)) };

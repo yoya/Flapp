@@ -10,7 +10,8 @@ const TAG_DEFINE_SPRITE = 39;
 /**
  * @param {Uint8Array | ArrayBuffer} input
  * @param {{ maxLength?: number }} [options] maxLength: 受け付ける FileLength（展開後サイズ）の上限
- * @returns タグ列が途中で壊れていても読めた範囲を返し、問題は warnings に積む。
+ * @returns fileLength はヘッダの値（展開後の大きさ）、fileSize は渡されたバイト列の大きさ（圧縮されたまま）。
+ *          タグ列が途中で壊れていても読めた範囲を返し、問題は warnings に積む。
  *          ヘッダが読めない、または展開できない場合は SWFError を投げる。
  */
 export async function parseSWF(input, { maxLength = 256 * 1024 * 1024 } = {}) {
@@ -55,7 +56,7 @@ export async function parseSWF(input, { maxLength = 256 * 1024 * 1024 } = {}) {
   const frameRate = r.u16() / 256;
   const frameCount = r.u16();
   const tags = readTags(r, 8, warnings, false);
-  return { signature, version, fileLength, frameSize, frameRate, frameCount, tags, warnings };
+  return { signature, version, fileLength, fileSize: file.length, frameSize, frameRate, frameCount, tags, warnings };
 }
 
 // r の現在位置から End タグまで読む。base は r の先頭が（展開後の）ファイルの何バイト目かを表す。
