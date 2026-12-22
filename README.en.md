@@ -69,7 +69,7 @@ The output of `trace()`, the URLs the script requested, and warnings are shown b
 the script can use the network and navigate the page. Do not turn this on for SWFs you do not trust.
 
 The "全画面" (full screen) button fills the screen. When the aspect ratios differ, choose the fit from the list or with the button shown in full screen (FLV files always show all of the picture).
-The SWF itself can go full screen only when "SWF のスクリプトによる全画面を許す" (allow full screen by the SWF's scripts) is turned on.
+The SWF itself can go full screen only when "allowFullScreen" is turned on. For SWFs made for mobile phones (Flash Lite), also turn on "携帯の SWF" (mobile phone SWF).
 
 It also works on iPhone and Android screens. A tap is a click, and moving a finger is a drag ([what is not possible, and where it was checked](DESIGN.en.md#behavior-on-smartphones)).
 
@@ -93,17 +93,17 @@ The usage is the same; only the file you load changes.
 
 | Profile | Left out | Size | gzip |
 |---|---|---|---|
-| `full` | nothing (the latest Flash Player) | 523 KB | 182 KB |
-| `flashplayer-8` | ActionScript 3, LZMA compression, H.264 | 298 KB | 107 KB |
-| `flashlite-4` | LZMA compression | 521 KB | 181 KB |
-| `flashlite-2` (Flash Lite 1.1 / 2.0) | ActionScript 3, video, LZMA compression, filters, `flash.geom`, `BitmapData` | 242 KB | 85 KB |
-| `no-video` | video | 501 KB | 173 KB |
-| `no-avm2` | ActionScript 3 | 302 KB | 108 KB |
-| `no-avm2-no-video` | ActionScript 3, video | 280 KB | 100 KB |
-| `as3-only` | ActionScript 1 / 2 | 429 KB | 151 KB |
-| `animation-only` | ActionScript 1 / 2 / 3, video | 166 KB | 61 KB |
+| `full` | nothing (the latest Flash Player) | 542 KB | 188 KB |
+| `flashplayer-8` | ActionScript 3, LZMA compression, H.264 | 315 KB | 112 KB |
+| `flashlite-4` | LZMA compression | 539 KB | 187 KB |
+| `flashlite-2` (Flash Lite 1.1 / 2.0) | ActionScript 3, video, LZMA compression, filters, `flash.geom`, `BitmapData` | 259 KB | 91 KB |
+| `no-video` | video | 520 KB | 180 KB |
+| `no-avm2` | ActionScript 3 | 319 KB | 114 KB |
+| `no-avm2-no-video` | ActionScript 3, video | 297 KB | 106 KB |
+| `as3-only` | ActionScript 1 / 2 | 447 KB | 157 KB |
+| `animation-only` | ActionScript 1 / 2 / 3, video | 182 KB | 66 KB |
 
-(Sizes are as of 2.0.0. The unbundled `web/flapp.js` is 75 files, 1,198 KB, or 408 KB with gzip.)
+(Sizes are as of 2.1.0. The unbundled `web/flapp.js` is 76 files, 1,247 KB, or 423 KB with gzip.)
 
 A SWF that needs a feature that was left out plays without it and leaves a warning. To show VP6 video, place `dist/flapp-vp6.js` next to the bundle
 ([details of the profiles and the VP6 decoder](DESIGN.en.md#builds-with-fewer-features)).

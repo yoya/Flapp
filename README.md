@@ -69,7 +69,7 @@ npm run serve
 スクリプトによる通信とページの移動を許します。信用できない SWF では、オンにしないでください。
 
 「全画面」のボタンで画面いっぱいに映せます。縦横の比が合わないときの合わせ方は、一覧か、全画面の中のボタンで選べます（FLV は、いつも全体を収めます）。
-SWF 自身が全画面にするのは、「SWF のスクリプトによる全画面を許す」をオンにしたときだけです。
+SWF 自身が全画面にするのは、「allowFullScreen」をオンにしたときだけです。携帯の SWF（Flash Lite）では、「携帯の SWF」もオンにします。
 
 iPhone と Android の画面でも使えます。タップはクリック、指でなぞるとドラッグになります（[できないことと、確認した環境](DESIGN.md#スマートフォンでの動き)）。
 
@@ -93,17 +93,17 @@ node tools/build.js flashlite-2  # 構成を選んで作る
 
 | 構成 | 外すもの | 大きさ | gzip |
 |---|---|---|---|
-| `full` | なし（最新の Flash Player 相当） | 523 KB | 182 KB |
-| `flashplayer-8` | ActionScript 3、LZMA 圧縮、H.264 | 298 KB | 107 KB |
-| `flashlite-4` | LZMA 圧縮 | 521 KB | 181 KB |
-| `flashlite-2`（Flash Lite 1.1 / 2.0） | ActionScript 3、ビデオ、LZMA 圧縮、フィルタ・`flash.geom`・`BitmapData` | 242 KB | 85 KB |
-| `no-video` | ビデオ | 501 KB | 173 KB |
-| `no-avm2` | ActionScript 3 | 302 KB | 108 KB |
-| `no-avm2-no-video` | ActionScript 3、ビデオ | 280 KB | 100 KB |
-| `as3-only` | ActionScript 1 / 2 | 429 KB | 151 KB |
-| `animation-only` | ActionScript 1 / 2 / 3、ビデオ | 166 KB | 61 KB |
+| `full` | なし（最新の Flash Player 相当） | 542 KB | 188 KB |
+| `flashplayer-8` | ActionScript 3、LZMA 圧縮、H.264 | 315 KB | 112 KB |
+| `flashlite-4` | LZMA 圧縮 | 539 KB | 187 KB |
+| `flashlite-2`（Flash Lite 1.1 / 2.0） | ActionScript 3、ビデオ、LZMA 圧縮、フィルタ・`flash.geom`・`BitmapData` | 259 KB | 91 KB |
+| `no-video` | ビデオ | 520 KB | 180 KB |
+| `no-avm2` | ActionScript 3 | 319 KB | 114 KB |
+| `no-avm2-no-video` | ActionScript 3、ビデオ | 297 KB | 106 KB |
+| `as3-only` | ActionScript 1 / 2 | 447 KB | 157 KB |
+| `animation-only` | ActionScript 1 / 2 / 3、ビデオ | 182 KB | 66 KB |
 
-（大きさは 2.0.0 の時点。束ねない `web/flapp.js` は、75 ファイルで 1,198 KB、gzip で 408 KB です。）
+（大きさは 2.1.0 の時点。束ねない `web/flapp.js` は、76 ファイルで 1,247 KB、gzip で 423 KB です。）
 
 外した機能が要る SWF は、警告を残して、その機能なしで再生します。VP6 のビデオを映すときは、`dist/flapp-vp6.js` を束の横に置いてください
 （[構成と VP6 の復号器の詳細](DESIGN.md#機能を絞った版)）。
