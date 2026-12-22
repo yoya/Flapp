@@ -46,6 +46,7 @@
     </select>
   </label>
   <label><input type="checkbox" id="allow-full"> SWF のスクリプトによる全画面を許す</label>
+  <label><input type="checkbox" id="allow-interactive"> allowFullScreenInteractive（文字のキーを制限しない。オフなら、全画面の SWF の文字の入力を無効にする）</label>
 </p>
 <flapp-player id="player" style="display: none"></flapp-player>
 <canvas id="flv" style="display: none"></canvas>
@@ -95,6 +96,12 @@
   fit.addEventListener('change', applyFit);
   player.addEventListener('fullscreen', () => { fit.value = player.getAttribute('fullscreen-fit') ?? ''; });
   allowFull.addEventListener('change', () => player.toggleAttribute('allow-fullscreen', allowFull.checked));
+  // allowFullScreenInteractive（ActionScript 3 と同じ名前）。全画面に入るときに読まれる。
+  const allowInteractive = document.getElementById('allow-interactive');
+  allowInteractive.addEventListener('change', () => {
+    if (allowInteractive.checked) player.setAttribute('allowfullscreeninteractive', 'true');
+    else player.removeAttribute('allowfullscreeninteractive');
+  });
   full.addEventListener('click', () => {
     if (player.movie) player.enterFullscreen();
     else canvas.requestFullscreen?.().catch((e) => { warnings.textContent += `${e.message}\n`; }); // FLV
