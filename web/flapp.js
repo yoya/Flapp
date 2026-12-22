@@ -550,7 +550,9 @@ export class FlappPlayer extends HTMLElement {
     try {
       movie = await open({
         trace, audio: audioOutput(), video, vp6: loadVP6, media, network: http?.network, storage: http ? trustedStorage(label || base || '') : undefined,
-        onRequest: ({ kind, url }) => { if (!http) this.dispatchEvent(new CustomEvent('trace', { detail: `[${kind}] ${url}（信用していないので、開きも読みもしません）` })); },
+        onRequest: ({ kind, url, target, method }) => {
+          if (!http) trace(`[${kind}${method ? ` ${method}` : ''}] ${url}${target ? ` → ${target}` : ''}${kind === 'play' && base ? '（同じサーバにあれば読みます）' : '（信用していないので、開きも読みもしません）'}`);
+        },
         matchPlayer: this.hasAttribute('match-player'), rasterize: this.#renderer.rasterizer(), decodeImage, fullscreen: this.#scriptFullscreen(generation),
         encoding: this.getAttribute('encoding') ?? defaultEncoding(), language: navigator.language.slice(0, 2),
         // flash-lite: FSCommand2 を Flash Lite として実行する。処理は fscommand2 のイベントで受ける（detail.result に結果を入れる。
@@ -575,7 +577,7 @@ export class FlappPlayer extends HTMLElement {
     // フレームレートは、スクリプトが途中で変えることがあるので、毎回読む。0 は実質停止。
     const tick = () => {
       if (this.movie !== movie) return;
-      movie.advance();
+      if (movie.frameRate > 0) movie.advance();
       this.#draw();
       if (movie.warnings.length) { for (const w of movie.warnings.splice(0)) this.dispatchEvent(new CustomEvent('warning', { detail: w })); }
       this.#timer = setTimeout(tick, this.#visible ? (movie.frameRate > 0 ? 1000 / movie.frameRate : 100) : 500);
@@ -591,6 +593,7 @@ export class FlappPlayer extends HTMLElement {
     this.#abort = null;
     this.movie?.saveSharedObjects();
     this.movie?.stopLoading();
+    this.movie?.sounds.stop(); // 鳴っている音も止める
     this.movie = null;
   }
 

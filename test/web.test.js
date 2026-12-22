@@ -406,3 +406,18 @@ test('マウス: 絵の上で押したときだけ、離したことを伝える
   fire(window, 'pointerup');
   assert.deepEqual(log, ['down', 'up']);
 });
+
+test('<flapp-player>: 止めると、鳴っている音も止める。信用しない SWF の要求は、送り方と宛先も trace で知らせる', async (t) => {
+  const { el, of } = await fullscreenSetup(t, false);
+  const { movie } = el;
+  let stopped = 0;
+  movie.sounds.stop = () => { stopped++; };
+  movie.request({ kind: 'navigate', url: 'https://a.example/', target: '_blank', method: 'POST' });
+  movie.request({ kind: 'play', url: 'a.flv' });
+  assert.deepEqual(of('trace').slice(-2).map(([, text]) => text), [
+    '[navigate POST] https://a.example/ → _blank（信用していないので、開きも読みもしません）',
+    '[play] a.flv（同じサーバにあれば読みます）',
+  ]);
+  el.stop();
+  assert.deepEqual([stopped, el.movie], [1, null]);
+});
