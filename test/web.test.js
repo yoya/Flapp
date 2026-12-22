@@ -172,9 +172,11 @@ async function playerSetup(t, headers = {}) {
   t.after(() => Object.assign(globalThis, saved));
   const anything = () => new Proxy(() => {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : key === 'then' ? undefined : anything()), apply: () => anything(), set: () => true });
   let canvas = null;
+  const elements = [];
   const element = (name) => {
-    const made = Object.assign(new EventTarget(), { style: {}, setAttribute() {}, append() {}, after() {}, getContext: anything, getBoundingClientRect: () => ({ left: 0, top: 0 }), clientLeft: 0, clientTop: 0, clientWidth: 240 });
+    const made = Object.assign(new EventTarget(), { style: {}, setAttribute() {}, append() {}, after() {}, focus() {}, blur() {}, getContext: anything, getBoundingClientRect: () => ({ left: 0, top: 0 }), clientLeft: 0, clientTop: 0, clientWidth: 240 });
     if (name === 'canvas') canvas ??= made;
+    elements.push(made);
     return made;
   };
   globalThis.document = { createElement: element, querySelectorAll: () => [] };
@@ -198,7 +200,7 @@ async function playerSetup(t, headers = {}) {
   const base = {
     isConnected: true, matches: () => false, attachShadow: () => ({ append() {} }),
     addEventListener: (...args) => target.addEventListener(...args),
-    dispatchEvent: (e) => { events.push([e.type, e.detail]); return true; },
+    dispatchEvent: (e) => { events.push([e.type, e.detail]); return target.dispatchEvent(e); },
     hasAttribute: (name) => attributes.has(name), getAttribute: (name) => attributes.get(name) ?? null,
     setAttribute(name, value) { const old = attributes.get(name) ?? null; attributes.set(name, value); if (FlappPlayer.observedAttributes.includes(name)) this.attributeChangedCallback(name, old, value); },
   };
@@ -209,7 +211,7 @@ async function playerSetup(t, headers = {}) {
   t.after(() => el.stop());
   // 要素自身に届いたイベントとして扱う（target が要素になるようにする）
   const fire = (type) => { const e = new Event(type); Object.defineProperty(e, 'target', { value: el }); target.dispatchEvent(e); };
-  return { el, canvas, fire, requests, events, of: (type) => events.filter(([k]) => k === type) };
+  return { el, canvas, elements, fire, requests, events, of: (type) => events.filter(([k]) => k === type) };
 }
 const firstFrame = (await parseSWF(PROGRESS)).tags.find((tag) => tag.code === 1).offset + 2;
 
@@ -318,15 +320,17 @@ test('全画面: 許可の属性が無ければ、スクリプトは入れない
   const { movie } = el;
   press();
   assert.deepEqual([movie.fullscreen.allowed(), movie.requestDisplayState('fullScreen')], [false, false]);
-  el.setAttribute('allow-fullscreen', '');
-  assert.deepEqual([movie.fullscreen.allowed(), movie.requestDisplayState('fullScreenInteractive')], [true, false]); // interactive は、別に許す
-  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.fullscreen.restrictKeys()], [false, true]); // 既定（属性が無い）は、文字の入力を制限する
-  el.setAttribute('allowfullscreeninteractive', 'true');
-  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.fullscreen.restrictKeys(), movie.requestDisplayState('fullScreenInteractive')], [true, false, true]);
-  el.setAttribute('allowfullscreeninteractive', 'false');
-  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.fullscreen.restrictKeys()], [false, true]);
+  el.setAttribute('allowfullscreen', 'true');
+  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.requestDisplayState('fullScreenInteractive')], [false, false]); // interactive は、別に許す
+  el.setAttribute('allowfullscreeninteractive', 'True');
+  assert.deepEqual([movie.fullscreen.allowedInteractive(), movie.requestDisplayState('fullScreenInteractive')], [true, true]);
   el.exitFullscreen();
-  el.removeAttribute('allowfullscreeninteractive');
+  for (const value of ['', 'false', '1']) { // Flash のタグと同じく、"true" だけが許す
+    el.setAttribute('allowfullscreen', value);
+    press();
+    assert.deepEqual([movie.fullscreen.allowed(), movie.fullscreen.allowedInteractive(), movie.requestDisplayState('fullScreen')], [false, false, false]);
+  }
+  el.setAttribute('allowfullscreen', 'TRUE');
   const { now } = performance;
   t.after(() => { performance.now = now; });
   performance.now = () => now.call(performance) + 5000;
@@ -339,7 +343,7 @@ test('全画面: 許可の属性が無ければ、スクリプトは入れない
 test('全画面: スクリプトから入ると、実際の大きさが決まってから伝え直し、断られると元に戻す', async (t) => {
   const { el, press, state, of } = await fullscreenSetup(t, true);
   const { movie } = el;
-  el.setAttribute('allow-fullscreen', '');
+  el.setAttribute('allowfullscreen', 'true');
   press();
   movie.requestDisplayState('fullScreen');
   assert.deepEqual([movie.displayState, movie.viewport.width], ['fullScreen', 1000]); // まだ画面の大きさ
@@ -390,7 +394,7 @@ test('全画面の合わせ方: fullscreen-fit は、読み直さずにその場
 test('全画面: 利用者が抜けた直後は、スクリプトがすぐに入り直せない', async (t) => {
   const { el, press } = await fullscreenSetup(t, false);
   const { movie } = el;
-  el.setAttribute('allow-fullscreen', '');
+  el.setAttribute('allowfullscreen', 'true');
   press();
   assert.equal(movie.requestDisplayState('fullScreen'), true);
   press(); // 閉じるボタンを押した
@@ -427,4 +431,34 @@ test('<flapp-player>: 止めると、鳴っている音も止める。信用し�
   ]);
   el.stop();
   assert.deepEqual([stopped, el.movie], [1, null]);
+});
+
+test('fullScreenInteractive: 「許可」をマウスかタッチで押すまでは、文字のキーが届かない', async (t) => {
+  const { el, elements, press } = await fullscreenSetup(t, false);
+  const { movie } = el;
+  const ask = elements.find((e) => e.className === 'ask'), allow = elements.find((e) => e.className === 'allow');
+  const click = (detail) => { const e = new Event('click'); Object.defineProperty(e, 'detail', { value: detail }); allow.dispatchEvent(e); };
+  let accepted = 0;
+  const accept = movie.acceptInteractive;
+  movie.acceptInteractive = () => { accepted++; accept.call(movie); };
+  el.setAttribute('allowfullscreen', 'true');
+  el.setAttribute('allowfullscreeninteractive', 'true');
+  press();
+  assert.equal(ask.className, 'ask');
+  movie.requestDisplayState('fullScreenInteractive');
+  assert.equal(ask.className, 'ask shown');
+  click(1); // 出た直後は、連打の続きかもしれないので効かない
+  const { now } = performance;
+  t.after(() => { performance.now = now; });
+  performance.now = () => now.call(performance) + 600;
+  click(0); // キーで押した
+  assert.deepEqual([accepted, ask.className], [0, 'ask shown']);
+  click(1);
+  assert.deepEqual([accepted, ask.className], [1, 'ask']);
+  el.exitFullscreen();
+  press();
+  movie.requestDisplayState('fullScreenInteractive'); // 入り直すと、また確かめる
+  assert.equal(ask.className, 'ask shown');
+  el.exitFullscreen();
+  assert.equal(ask.className, 'ask');
 });

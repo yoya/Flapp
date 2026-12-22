@@ -86,7 +86,7 @@ There are two ways to enter full screen.
 
 - **From the page**: `element.enterFullscreen()`, or the browser's `element.requestFullscreen()`. No attribute is needed.
 - **From the SWF**: `stage.displayState` in AS3, `Stage.displayState` in AS2, and `fscommand("fullscreen", "true")`. These work only with
-  `allow-fullscreen`, within one second after the player is clicked or a key is pressed. When not allowed, AS3 throws SecurityError #2152 and
+  `allowFullScreen="true"`, within one second after the player is clicked or a key is pressed. When not allowed, AS3 throws SecurityError #2152 and
   nothing happens in the others.
 
 Either way, the SWF is told in the same manner. As in the real player, `fullScreen` (`onFullScreen` in AS2) arrives first, and then, if `scaleMode` is
@@ -94,7 +94,13 @@ Either way, the SWF is told in the same manner. As in the real player, `fullScre
 the stage. The placement of the stage follows `scaleMode`, `align`, and `fullScreenSourceRect`, and what lies outside the stage shows in the remaining
 area. It is computed in one place, [src/player/view.js](src/player/view.js), and used for both drawing and the mouse position.
 
-- Whether character keys and text input are restricted is decided by the attribute `allowfullscreeninteractive` (ActionScript 3's `allowFullScreenInteractive`). With `"true"`, they are not restricted. Otherwise (the default), when the SWF enters with `fullScreen`, character keys and text input are not passed on; arrows, space, Tab, and Enter still arrive. `fullScreenInteractive` is also allowed only with `"true"`. The attribute is read when entering full screen. There is no restriction when the page enters full screen.
+- The attributes that allow it have the same names as in Flash's embedding tags, and allow it only with `"true"` (case does not matter).
+- In full screen, however it was entered, text input and keys other than the arrows, space, Tab, and Shift do not arrive, so that a fake screen cannot
+  collect passwords. This follows Adobe's documents; it was not compared with the standalone player, which does not
+  restrict keys.
+- With both `allowFullScreen` and `allowFullScreenInteractive` set to `"true"`, a SWF can enter `fullScreenInteractive`, where text can be typed. The
+  domain and an "Allow" button are shown, and keys stay restricted until it is pressed. Then `fullScreenInteractiveAccepted` arrives. So that playing a game
+  does not press it by accident, the button works only with the mouse or touch, and not for the first 0.5 seconds.
 - It takes a moment for the browser to go full screen. Scripts are told the size of the screen at once, and `resize` is sent again if the final size
   differs. If the browser refuses, or nothing happens for three seconds, a `warning` is sent and the state goes back.
 - In browsers without full screen for elements (such as Safari on iPhone), the player fills the page's viewport instead. The × at the top right or Esc

@@ -12,9 +12,9 @@
 //       allow-networking / allow-origins / credentials / allow-navigation（信用するときの通信の決まり。trustedHttp の policy）、
 //       encoding（SWF 5 以前の文字コード。既定はブラウザの言語から）、match-player（実機と同じに映さないものを映さない）、
 //       streaming（付けると、src の SWF を、全部届くのを待たずに、届いた分から再生する）、
-//       allow-fullscreen（付けると、SWF のスクリプトが、利用者の操作の直後に全画面にできる）、
-//       allowfullscreeninteractive（ActionScript 3 の allowFullScreenInteractive。"true" なら、文字のキーと文字の入力を制限せず、fullScreenInteractive も許す。
-//       それ以外（既定）は、SWF が fullScreen で入ったとき、文字の入力を無効にする。矢印・空白・Tab・Enter などは届く。全画面に入るときに読む）、
+//       allowfullscreen（Flash の allowFullScreen。"true" なら、SWF のスクリプトが、利用者の操作の直後に全画面にできる。大文字と小文字は区別しない）、
+//       allowfullscreeninteractive（Flash の allowFullScreenInteractive。allowfullscreen に加えて "true" にすると、文字も打てる全画面 fullScreenInteractive を許す。
+//       利用者が「許可」を押すまでは、ふつうの全画面と同じに、矢印・空白・Tab・Shift のほかのキーは届かない）、
 //       fullscreen-fit（全画面で、縦横の比が合わないときの合わせ方。contain: 全体を収める、cover: 余白なしで、はみ出しは切る、fill: 比を無視して引き伸ばす。
 //       付けると、全画面の中に切り替えのボタンも出る。付けなければ、SWF の scaleMode に従う）、
 //       flash-lite（FSCommand2 を Flash Lite として実行し、fscommand2 のイベントで知らせる。detail.result に結果を入れる）。
@@ -29,6 +29,7 @@ import { WebCodecsVideo } from '../src/video/webcodecs.js';
 
 // fullscreen-fit の値 → Movie の合わせ方（scaleMode の名前）と、切り替えのボタンの表示
 const FITS = { contain: ['showAll', '全体', 'Fit'], cover: ['noBorder', '切り抜き', 'Crop'], fill: ['exactFit', '引き伸ばし', 'Stretch'] };
+const ASK_GUARD = 500; // 「許可」を出してから、押せるようになるまでの時間 (ms)。SWF を連打しているうちに、押してしまわないように
 const BUTTON_SHOWN = 3000; // 切り替えのボタンを、最後の操作から見せておく時間（ms）
 const FULLSCREEN_WAIT = 3000; // ブラウザが全画面にするのを待つ時間（ms）。過ぎたら、断られたものとして扱う
 const MAX_FULL_PIXELS = 3840 * 2160; // 全画面で描く画素数の上限。超える画面では、粗く描いて広げる
@@ -300,6 +301,9 @@ export class FlappPlayer extends HTMLElement {
   #popped = false; // そのために、popover の属性を足したか
   #requested = false; // ブラウザに全画面を頼んでいて、まだ取り消していないか
   #leaving = false; // ブラウザの全画面から、出る途中か
+  #ask = null; // fullScreenInteractive の「許可」の画面
+  #asking = false;
+  #askedAt = 0;
   #fromScript = false; // スクリプトの求めで出入りしているところか（ムービーは自分で状態を変えるので、伝えない）
   #lastInput = -Infinity; // 最後の利用者の操作（クリック・キー）の時刻
   #visible = true; // 画面の中に見えているか（見えていなければ、1 秒に 2 回だけ進める）
@@ -313,7 +317,10 @@ export class FlappPlayer extends HTMLElement {
       :host([fills-window]) { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; overflow: hidden !important; z-index: 2147483647 !important; background: #000 !important; }
       button { display: none; position: absolute; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); min-width: 40px; height: 40px; padding: 0; border: 1px solid #fff; border-radius: 20px; background: rgba(0, 0, 0, .6); color: #fff; font: 20px/38px sans-serif; }
       :host([fills-window]) .close, .fit.shown { display: block; }
-      .fit { right: calc(56px + env(safe-area-inset-right, 0px)); padding: 0 14px; font-size: 14px; }</style>`;
+      .fit { right: calc(56px + env(safe-area-inset-right, 0px)); padding: 0 14px; font-size: 14px; }
+      .ask { display: none; position: absolute; top: 20%; left: 50%; transform: translateX(-50%); box-sizing: border-box; width: min(420px, 90%); padding: 16px; border: 1px solid #fff; border-radius: 8px; background: #222; color: #fff; font: 14px/1.6 sans-serif; text-align: center; }
+      .ask.shown { display: block; }
+      .ask button { display: block; position: static; margin: 12px auto 0; padding: 0 24px; font-size: 14px; }</style>`;
     root.append(this.#canvas);
     // 全画面の代わりに広げたときの、閉じるボタン（いつも SWF の絵より手前にある）
     const close = document.createElement('button');
@@ -332,6 +339,26 @@ export class FlappPlayer extends HTMLElement {
       this.setAttribute('fullscreen-fit', names[(names.indexOf(this.getAttribute('fullscreen-fit')) + 1) % names.length]);
     });
     root.append(fit);
+    // 文字も打てる全画面（fullScreenInteractive）の確認。ゲームのキー操作で押してしまわないように、マウスとタッチだけで押せる。
+    const ja = /^ja/i.test(navigator.language);
+    const ask = this.#ask = document.createElement('div');
+    ask.className = 'ask';
+    ask.textContent = ja ? `${location.host} の全画面で、SWF が文字の入力を求めています。Esc で全画面を終わります。` : `The SWF on ${location.host} asks for full keyboard input in full screen. Press Esc to exit.`;
+    const allow = document.createElement('button');
+    allow.type = 'button';
+    allow.className = 'allow';
+    allow.tabIndex = -1;
+    allow.textContent = ja ? '許可' : 'Allow';
+    allow.addEventListener('click', (e) => {
+      if (!e.detail || !this.#asking || performance.now() - this.#askedAt < ASK_GUARD) return; // detail が 0 なら、キーで押した
+      this.#asking = false;
+      this.#showAsk();
+      canvas.focus();
+      this.movie?.acceptInteractive();
+      this.#draw();
+    });
+    ask.append(allow);
+    root.append(ask);
     for (const type of ['pointermove', 'pointerdown']) this.addEventListener(type, () => { if (this.#isFull()) this.#showFit(); }, { capture: true });
     const canvas = this.#canvas;
     // マウスとキーの入力をムービーへ伝える。キー入力は、要素をクリックして選んでいる間だけ受け取る。
@@ -433,7 +460,15 @@ export class FlappPlayer extends HTMLElement {
 
   #isFull() { return this.#filling || this.matches(':fullscreen'); }
 
-  #interactiveAllowed() { return this.getAttribute('allowfullscreeninteractive') === 'true'; }
+  // Flash の埋め込みのタグと同じく、"true" のときだけ許す（既定は許さない）。
+  #allows(name) { return this.getAttribute(name)?.trim().toLowerCase() === 'true'; }
+
+  #showAsk() {
+    const shown = this.#asking && this.#isFull();
+    if (shown && this.#ask.className === 'ask') this.#askedAt = performance.now();
+    this.#ask.className = shown ? 'ask shown' : 'ask';
+  }
+
 
   #fit() { return FITS[this.getAttribute('fullscreen-fit')]?.[0] ?? null; }
 
@@ -462,6 +497,8 @@ export class FlappPlayer extends HTMLElement {
     if (on && this.#leaving) return; // 出る途中の resize
     this.#leaving = false;
     this.#requested &&= on;
+    if (!on) this.#asking = false;
+    this.#showAsk();
     if (!on) this.#lastGesture = -Infinity; // 抜けた直後に、スクリプトがすぐ全画面へ戻せないようにする（また操作すれば入れる）
     this.#showFit();
     if (!this.#fromScript) {
@@ -478,17 +515,19 @@ export class FlappPlayer extends HTMLElement {
   #scriptFullscreen(generation) {
     const mine = () => generation === this.#generation;
     return {
-      allowed: () => this.hasAttribute('allow-fullscreen'),
-      allowedInteractive: () => this.#interactiveAllowed(),
-      restrictKeys: () => !this.#interactiveAllowed(),
+      allowed: () => this.#allows('allowfullscreen'),
+      allowedInteractive: () => this.#allows('allowfullscreen') && this.#allows('allowfullscreeninteractive'),
+      restrictKeys: () => true,
       screen: () => { const { width, height } = window.screen; return { width, height }; },
       enter: (interactive) => {
-        if (!mine() || !this.hasAttribute('allow-fullscreen') || (interactive && !this.#interactiveAllowed())) return null;
+        if (!mine() || !this.#allows('allowfullscreen') || (interactive && !this.#allows('allowfullscreeninteractive'))) return null;
         if (!this.#isFull()) {
           if (performance.now() - this.#lastGesture > GESTURE_WINDOW || navigator.userActivation?.isActive === false) return null;
           this.#fromScript = true;
           try { this.enterFullscreen(); } finally { this.#fromScript = false; }
         }
+        this.#asking = interactive;
+        this.#showAsk();
         return this.#area();
       },
       exit: () => {
@@ -601,6 +640,8 @@ export class FlappPlayer extends HTMLElement {
     this.movie?.stopLoading();
     this.movie?.sounds.stop(); // 鳴っている音も止める
     this.movie = null;
+    this.#asking = false;
+    this.#showAsk();
   }
 
   #draw() {
@@ -617,8 +658,8 @@ export class FlappPlayer extends HTMLElement {
 }
 customElements.define('flapp-player', FlappPlayer);
 
-/** target（要素か、その中に <flapp-player> を作る入れ物）に SWF を埋め込む。<flapp-player> を返す。options: trust、encoding、matchPlayer、flashLite、streaming、allowFullscreen（真偽）、allowFullScreenInteractive（真偽。真なら文字のキーを制限しない）、fullscreenFit（'contain' / 'cover' / 'fill'）。 */
-export function embed(target, src, { trust = false, encoding, matchPlayer = false, flashLite = false, streaming = false, allowFullscreen = false, allowFullScreenInteractive = false, fullscreenFit } = {}) {
+/** target（要素か、その中に <flapp-player> を作る入れ物）に SWF を埋め込む。<flapp-player> を返す。options: trust、encoding、matchPlayer、flashLite、streaming、allowFullScreen（真偽）、allowFullScreenInteractive（真偽。文字も打てる全画面も許す）、fullscreenFit（'contain' / 'cover' / 'fill'）。 */
+export function embed(target, src, { trust = false, encoding, matchPlayer = false, flashLite = false, streaming = false, allowFullScreen = false, allowFullScreenInteractive = false, fullscreenFit } = {}) {
   const el = target instanceof FlappPlayer ? target : document.createElement('flapp-player');
   if (trust) el.setAttribute('trust', '');
   if (encoding) el.setAttribute('encoding', encoding);
@@ -626,7 +667,7 @@ export function embed(target, src, { trust = false, encoding, matchPlayer = fals
   if (flashLite) el.setAttribute('flash-lite', '');
   if (streaming) el.setAttribute('streaming', '');
   if (fullscreenFit) el.setAttribute('fullscreen-fit', fullscreenFit);
-  if (allowFullscreen) el.setAttribute('allow-fullscreen', '');
+  if (allowFullScreen) el.setAttribute('allowfullscreen', 'true');
   if (allowFullScreenInteractive) el.setAttribute('allowfullscreeninteractive', 'true');
   if (!(target instanceof FlappPlayer)) target.append(el);
   el.setAttribute('src', src);

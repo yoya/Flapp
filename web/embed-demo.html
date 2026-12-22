@@ -19,6 +19,6 @@
   if (q.has('trust') && q.get('trust') !== '0') el.setAttribute('trust', '');
   if (q.has('streaming')) el.setAttribute('streaming', '');
   if (q.has('fit')) el.setAttribute('fullscreen-fit', q.get('fit'));
-  if (q.has('fullscreen')) el.setAttribute('allow-fullscreen', '');
+  if (q.has('fullscreen')) el.setAttribute('allowfullscreen', 'true');
   el.setAttribute('src', q.get('swf') ?? '../test/fixtures/text.swf');
 </script>

@@ -143,7 +143,7 @@ export function installFlash(vm, movie, types) {
     { FOCUS_IN: 'focusIn', FOCUS_OUT: 'focusOut', KEY_FOCUS_CHANGE: 'keyFocusChange', MOUSE_FOCUS_CHANGE: 'mouseFocusChange' }, true, c.Event, ['relatedObject', 'shiftKey', 'keyCode']);
   c.FocusEvent.instanceTraits.set(publicKey('isRelatedObjectInaccessible'), { kind: 'accessor', key: publicKey('isRelatedObjectInaccessible'), name: 'isRelatedObjectInaccessible', get: vm.native(() => false), set: vm.native(() => {}) });
   c.StatusEvent = eventClass('StatusEvent', [['code', '', str], ['level', '', str]], { STATUS: 'status' }, false, c.Event, ['code', 'level']);
-  c.FullScreenEvent = eventClass('FullScreenEvent', [['fullScreen', false, bool], ['interactive', false, bool]], { FULL_SCREEN: 'fullScreen' }, false, c.Event, ['fullScreen', 'interactive']);
+  c.FullScreenEvent = eventClass('FullScreenEvent', [['fullScreen', false, bool], ['interactive', false, bool]], { FULL_SCREEN: 'fullScreen', FULL_SCREEN_INTERACTIVE_ACCEPTED: 'fullScreenInteractiveAccepted' }, false, c.Event, ['fullScreen', 'interactive']);
   c.DataEvent = eventClass('DataEvent', [['data', '', str]], { DATA: 'data', UPLOAD_COMPLETE_DATA: 'uploadCompleteData' }, false, c.Event, ['data']);
   c.ContextMenuEvent = eventClass('ContextMenuEvent', [['mouseTarget', null, same], ['contextMenuOwner', null, same]], { MENU_ITEM_SELECT: 'menuItemSelect', MENU_SELECT: 'menuSelect' }, false, c.Event, ['mouseTarget', 'contextMenuOwner']);
   c.UncaughtErrorEvent = eventClass('UncaughtErrorEvent', [['error', null, same]], { UNCAUGHT_ERROR: 'uncaughtError' }, true, c.Event, ['error']);
@@ -194,6 +194,7 @@ export function installFlash(vm, movie, types) {
 
   display.resized = () => send(display.stage, c.Event, ['resize']);
   display.fullscreenChanged = (on, interactive) => send(display.stage, c.FullScreenEvent, ['fullScreen', false, false, on, interactive]);
+  display.interactiveAccepted = () => send(display.stage, c.FullScreenEvent, ['fullScreenInteractiveAccepted', false, false, true, true]);
 
   // --- マウスとキー ---
   let over = null; // マウスが乗っているオブジェクト（ステージの外にあれば null）

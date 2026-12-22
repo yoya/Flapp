@@ -58,23 +58,45 @@ test('全画面が許されなければ、AS3 では SecurityError #2152、AS2 �
   assert.ok(!as2.traces.some((line) => line.includes('onFullScreen true')) && as2.displayState === 'normal');
 });
 
-test('スクリプトが fullScreen で入ったとき、restrictKeys が偽なら文字のキーが届き、真なら届かない。ページから入ったときと fullScreenInteractive は届く', async () => {
-  const seen = async (enter, restrictKeys) => {
+test('全画面では、restrictKeys に従って文字のキーが届かない。離したことも、文字の入力も届かない', async () => {
+  const seen = async (restrictKeys, enter) => {
     const movie = await Movie.load(fixture('asx-fullscreen'), { fullscreen: { allowed: () => true, screen: () => SCREEN, enter: () => SCREEN, exit() {}, restrictKeys: () => restrictKeys } });
+    movie.keyDown(66); // 入る前から押しているキー
     enter(movie);
     const keys = [];
     const { keyEvent } = movie.avm;
-    movie.avm.keyEvent = function (code, ...rest) { keys.push(code); return keyEvent.call(this, code, ...rest); };
-    for (const code of [65, 49, 37, 32, 13, 9, 112, 96, 189]) movie.keyDown(code);
+    movie.avm.keyEvent = (code, ascii, down) => { keys.push(down ? code : -code); return keyEvent.call(movie.avm, code, ascii, down); };
+    movie.keyUp(66);
+    for (const [code, ascii] of [[65], [49, 49], [49, 33], [51, 35], [186, 42], [97, 49], [37], [32], [13, 13], [9], [16], [112], [8]]) { movie.keyDown(code, ascii); movie.keyUp(code); }
     return keys;
   };
-  const all = [65, 49, 37, 32, 13, 9, 112, 96, 189];
-  const limited = [37, 32, 13, 9, 112];
-  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreen'), false), all);
-  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreen'), true), limited);
-  assert.deepEqual(await seen((m) => m.requestDisplayState('fullScreenInteractive'), true), all);
-  assert.deepEqual(await seen((m) => m.setFullscreen(true, SCREEN), true), all);
-  assert.deepEqual(await seen((m) => { m.requestDisplayState('fullScreen'); m.setFullscreen(false); }, true), all);
+  const both = (codes) => [-66, ...codes.flatMap((code) => [code, -code])]; // 押したことを伝えたキーは、離したことも伝える
+  const all = both([65, 49, 49, 51, 186, 97, 37, 32, 13, 9, 16, 112, 8]);
+  const web = both([37, 32, 9, 16]);
+  const script = (state) => (m) => m.requestDisplayState(state);
+  assert.deepEqual(await seen(false, script('fullScreen')), all);
+  assert.deepEqual(await seen(true, script('fullScreen')), web);
+  assert.deepEqual(await seen(true, (m) => m.setFullscreen(true, SCREEN)), web); // ページから入ったとき
+  assert.deepEqual(await seen(true, script('fullScreenInteractive')), web); // 許可の前
+  assert.deepEqual(await seen(true, (m) => { script('fullScreenInteractive')(m); m.acceptInteractive(); }), all);
+  assert.deepEqual(await seen(true, (m) => { script('fullScreen')(m); m.acceptInteractive(); }), web);
+  assert.deepEqual(await seen(true, (m) => { script('fullScreen')(m); m.setFullscreen(false); }), all);
+});
+
+test('fullScreenInteractive で、利用者が許すと fullScreenInteractiveAccepted が 1 度だけ届く', async () => {
+  const movie = await Movie.load(fixture('as3x-fullscreen'), { fullscreen: { allowed: () => true, screen: () => SCREEN, enter: () => SCREEN, exit() {}, restrictKeys: () => true } });
+  const { display } = movie.avm2;
+  let accepted = 0;
+  const { interactiveAccepted } = display;
+  display.interactiveAccepted = () => { accepted++; interactiveAccepted(); };
+  movie.acceptInteractive();
+  movie.requestDisplayState('fullScreenInteractive');
+  assert.equal(accepted, 0);
+  movie.acceptInteractive();
+  movie.requestDisplayState('fullScreenInteractive'); // もう入っている
+  movie.acceptInteractive();
+  assert.equal(accepted, 1);
+  assert.deepEqual(movie.warnings, []);
 });
 
 test('fscommand("fullscreen") は、次のフレームで全画面に出入りする', async () => {

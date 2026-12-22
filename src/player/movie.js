@@ -225,7 +225,8 @@ export class Movie {
    *   fullscreen: スクリプトによる全画面の出入り。省略すると、スクリプトが頼んでも何も起きない（許されていることにはなる）。
    *             allowed: () => 許しているか、screen: () => { width, height }（画面の大きさ）、exit: () => void、
    *             allowedInteractive?: () => 真なら fullScreenInteractive を許す（AS3 の allowsFullScreenInteractive）、
-   *             restrictKeys?: () => 真なら、スクリプトが fullScreen で入ったときに文字のキーと文字の入力を受け付けない（矢印などは受け付ける）、
+   *             restrictKeys?: () => 真なら、全画面では、文字の入力と、矢印・空白・Tab・Shift のほかのキーを受け付けない。
+   *             fullScreenInteractive では、ホストが acceptInteractive を呼ぶまで制限する、
    *             enter: (interactive) => { width, height, ratio } | null   全画面に入り始めて、その大きさ (px) を返す。断るなら null。
    *             実際の大きさが決まったときと、利用者が抜けたときは、ホストが setFullscreen を呼ぶ
    *   language: System.capabilities.language の値（'ja' など。既定は 'en'）
@@ -883,25 +884,33 @@ export class Movie {
   setFullscreen(on, viewport = null) {
     if (on && this.displayState !== 'normal') { this.setViewport(viewport); return; }
     if (on === (this.displayState !== 'normal')) return;
-    this.#keysLimited = false; // ページの側から入った全画面では、キーを制限しない
+    this.#keyLimit = on ? this.fullscreen?.restrictKeys?.() || null : null;
     this.#guard(() => this.#display(on ? 'fullScreen' : 'normal', viewport));
     this.runActions();
   }
 
   /** スクリプトが全画面に出入りする。許されなければ false。ホストが fullscreen を渡していなければ、何も起きない。 */
   requestDisplayState(state) {
-    if (!this.fullscreen) return true;
+    if (!this.fullscreen || (state === 'fullScreenInteractive' && this.displayState === state)) return true; // 許可を、2 度は求めない
     if (state === 'normal') {
       this.fullscreen.exit();
-      this.#keysLimited = false;
+      this.#keyLimit = null;
       this.#display(state, null);
       return true;
     }
     const viewport = this.fullscreen.enter(state === 'fullScreenInteractive');
     if (!viewport) return false;
-    this.#keysLimited = state === 'fullScreen' && this.fullscreen.restrictKeys?.() === true;
+    this.#keyLimit = this.fullscreen.restrictKeys?.() || null;
     this.#display(state, viewport);
     return true;
+  }
+
+  /** ホストが、fullScreenInteractive で、利用者がキー入力を許したことを伝える。 */
+  acceptInteractive() {
+    if (this.displayState !== 'fullScreenInteractive' || !this.#keyLimit) return;
+    this.#keyLimit = null;
+    this.#guard(() => this.avm2?.display.interactiveAccepted());
+    this.runActions();
   }
 
   // 実機の順序: 状態が変わる → fullScreen のイベント（大きさはまだ前のまま）→ 大きさが変わる → resize。すべて、代入の中で起きる。
@@ -914,8 +923,9 @@ export class Movie {
   }
 
   #fullscreenCommand = null; // fscommand("fullscreen") の、まだ効いていない指定
-  // スクリプトが 'fullScreen' で入ったときは、文字のキーと文字の入力を受け付けない（偽の画面に、パスワードなどを打たせないため）。
-  #keysLimited = false;
+  // 全画面でのキーの制限（restrictKeys の値。null なら制限しない）。偽の画面に、パスワードなどを打たせないため。
+  #keyLimit = null;
+  #keyBlocked(code) { return !!this.#keyLimit && ![9, 16, 32, 37, 38, 39, 40].includes(code); }
 
   // --- 入力 ---
 
@@ -1067,7 +1077,7 @@ export class Movie {
 
   /** 打ち込まれた文字（IME で確定した文字列も）を、フォーカスのある入力フィールドへ入れる。キーが押されたことは、keyDown で別に伝える。 */
   textInput(text) {
-    if (this.#keysLimited || !(this.focus instanceof TextField)) return;
+    if (this.#keyLimit || !(this.focus instanceof TextField)) return;
     this.compose('');
     this.focus.typeText(String(text));
     this.runActions();
@@ -1076,7 +1086,7 @@ export class Movie {
   /** IME で変換中の文字列を伝える（空にすると消える）。確定した文字列は textInput で渡す。 */
   compose(text) {
     const field = this.focus;
-    if (this.#keysLimited || !(field instanceof TextField) || field.type !== 'input') return;
+    if (this.#keyLimit || !(field instanceof TextField) || field.type !== 'input') return;
     const next = text === '' || text === null || text === undefined ? null : String(text);
     if (next === field.composition) return;
     field.setComposition(next);
@@ -1150,7 +1160,7 @@ export class Movie {
    * @param {number} [ascii] 文字コード（Key.getAscii() の値）。省略すると、英字は小文字、数字と空白はそのままの文字とみなす
    */
   keyDown(code, ascii = code >= 65 && code <= 90 ? code + 32 : (code >= 48 && code <= 57) || code === 32 ? code : 0, { shift = false, ctrl = false, alt = false } = {}) {
-    if (this.#keysLimited && ((code >= 48 && code <= 111) || code >= 186)) return; // 矢印、空白、Tab、Enter、F1〜F12 などは届く
+    if (this.#keyBlocked(code)) return;
     this.avm?.keyEvent(code, ascii, true);
     this.#broadcast('keyDown', 'Key', 'onKeyDown');
     // ボタンの keyPress。同じキーに反応するボタンがいくつあっても、実行されるのは表示順でいちばん下（奥）の 1 つだけ（実機で確認）。
@@ -1197,6 +1207,7 @@ export class Movie {
 
   /** キーが離されたことを伝える。 */
   keyUp(code) {
+    if (this.#keyBlocked(code) && !this.#keyChars.has(code)) return; // 押したことを伝えていないキーは、離したことも伝えない
     this.avm?.keyEvent(code, 0, false);
     this.#broadcast('keyUp', 'Key', 'onKeyUp');
     this.runActions();

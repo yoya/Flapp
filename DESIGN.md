@@ -84,7 +84,7 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
 全画面には、2 つの入り方があります。
 
 - **ページから**: `element.enterFullscreen()`、またはブラウザの `element.requestFullscreen()`。属性は要りません。
-- **SWF から**: AS3 の `stage.displayState`、AS2 の `Stage.displayState`、`fscommand("fullscreen", "true")`。`allow-fullscreen` を付けたときに、
+- **SWF から**: AS3 の `stage.displayState`、AS2 の `Stage.displayState`、`fscommand("fullscreen", "true")`。`allowFullScreen="true"` のときに、
   プレイヤーをクリックするかキーを押してから 1 秒以内だけ入れます。許されなければ、AS3 では SecurityError #2152 になり、ほかでは何も起きません。
 
 どちらでも、SWF には同じように伝わります。実機と同じく、まず `fullScreen`（AS2 は `onFullScreen`）が届き、`scaleMode` が `noScale` なら、続けて
@@ -92,7 +92,12 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
 大きさのままです。ステージの置き方は `scaleMode`・`align`・`fullScreenSourceRect` で決まり、余ったところには、ステージの外にある絵も見えます。
 計算は [src/player/view.js](src/player/view.js) の 1 か所で行い、描画とマウスの位置の両方が使います。
 
-- 文字のキーと文字の入力は、埋め込みの属性 `allowfullscreeninteractive`（ActionScript 3 の `allowFullScreenInteractive`）で決めます。`"true"` なら制限しません。それ以外（既定）は、SWF が `fullScreen` で入ったとき、文字のキーと文字の入力を届けません。矢印、空白、Tab、Enter などは届きます。`fullScreenInteractive` も、この属性が `"true"` のときだけ許します。属性は全画面に入るときに読みます。ページから入った全画面では、制限しません。
+- 許可の属性は Flash の埋め込みのタグと同じ名前で、`"true"` のときだけ許します（大文字と小文字は区別しません）。
+- 全画面では、どこから入っても、文字の入力と、矢印・空白・Tab・Shift のほかのキーを届けません。偽の画面に、パスワードなどを打たせないためです。
+  Adobe の資料に合わせたもので、キーを制限しない単体の実機とは照合していません。
+- `allowFullScreen` と `allowFullScreenInteractive` の両方が `"true"` なら、文字も打てる `fullScreenInteractive` に入れます。ドメインと
+  「許可」のボタンを出し、押されるまではキーを制限したままにします。押すと `fullScreenInteractiveAccepted` が届きます。ゲームの操作で押して
+  しまわないように、ボタンはマウスかタッチだけで、出てから 0.5 秒たつまで押せません。
 - ブラウザの全画面は、頼んでから実際に変わるまで間があります。スクリプトには画面の大きさで入ったと伝え、決まった大きさが違えば、もう一度
   `resize` を届けます。ブラウザに断られるか、3 秒たっても変わらなければ、`warning` を出して元に戻します。
 - 要素の全画面に対応していないブラウザ（iPhone の Safari など）では、ページの表示領域いっぱいに広げます。右上の × か Esc で戻ります。
