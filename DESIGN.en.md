@@ -111,13 +111,26 @@ area. It is computed in one place, [src/player/view.js](src/player/view.js), and
   SWF's `scaleMode`, `align`, and `fullScreenSourceRect`, only during full screen. `stageWidth` and so on then return the original stage size even with
   `noScale`, so it may be better left out for SWFs that lay themselves out. The button at the top right switches between the three, and hides after
   three seconds without input. Changing the attribute from a script also takes effect at once.
-- On screens with more pixels than 4K (3840×2160), the picture is drawn less finely and enlarged.
+- On screens and in boxes with more pixels than 4K (3840×2160), the picture is drawn less finely and enlarged.
 
 In code, use the `fullscreen` option of `Movie.load` with `movie.setFullscreen()`, `movie.setViewport()`, `movie.setFullscreenFit()`, and `movie.toStage()`.
 
 ## Size, input, and sound
 
-The size is the SWF's stage size (it can be changed with CSS). Mouse movement and buttons are passed on; keys are passed on only while the element has been clicked and is selected.
+The size is the SWF's stage size. When the page sets both the width and the height with CSS, that box becomes the display area of the stage. This corresponds to
+`width` and `height` on the Flash embedding tag, and is separate from full screen.
+
+- `displayState` stays `normal`, no permission attribute is needed, and keys are not limited.
+- The initial placement is set with `scale` (`showall`, `noborder`, `exactfit`, or `noscale`) and `salign` (a combination of `t`, `b`, `l`, and `r`; centered if omitted).
+  Scripts can change it with `Stage.scaleMode` and `Stage.align`.
+- The scripts of the first frame already see the size of the box. When the box changes, `resize` (`onResize`) arrives and `stageWidth` and so on change only with `noScale`.
+- When only the width or only the height is set, when `height: 100%` is used in a parent without a definite height, or when there is only `min-height`, it is not treated as a box
+  and the SWF is shown at the stage size (shrunk with its ratio kept if it is too wide).
+- Leaving full screen returns to the size of the box.
+- The placement for `scale` and `salign` is calculated in the same way as what was measured in full screen on the real player. How they behave as HTML attributes has not been
+  checked against the browser plug-in.
+
+Mouse movement and buttons are passed on; keys are passed on only while the element has been clicked and is selected.
 Sound plays after the page is first clicked or a key is pressed.
 
 Changing an attribute such as `src` or `trust` loads the SWF again. The character encoding of SWF 5 and earlier cannot be determined from the file, so it is chosen with `encoding` or from the list on the playback page.

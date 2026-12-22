@@ -137,3 +137,20 @@ test('ホストが合わせ方を決めると、全画面の間だけ、scaleMod
   assert.match(movie.traces.join(), /onFullScreen .*stage=240x160/);
   assert.doesNotMatch(movie.traces.join(), /onResize/);
 });
+
+test('枠の大きさと置き方を渡すと、最初のフレームのスクリプトから見える。全画面でなくても resize が届き、全画面から出ると枠に戻る', async () => {
+  const FRAME = { width: 400, height: 300, ratio: 1 };
+  const movie = await Movie.load(fixture('asx-fullscreen'), { viewport: FRAME, scaleMode: 'noScale', align: 'tl' });
+  assert.match(movie.traces[0] ?? '', /400x300/);
+  assert.deepEqual([movie.view(), movie.align], [{ a: 1, d: 1, tx: 0, ty: 0 }, 'LT']);
+  movie.setScaleMode('noScale');
+  movie.traces.length = 0;
+  movie.setViewport({ ...FRAME, width: 500 });
+  assert.match(movie.traces.join(), /onResize .*stage=500x300/);
+  assert.doesNotMatch(movie.traces.join(), /onFullScreen/);
+  movie.setFullscreenFit('noBorder'); // 全画面だけの指定なので、枠では効かない
+  assert.deepEqual(movie.view(), { a: 1, d: 1, tx: 0, ty: 0 });
+  movie.setFullscreen(true, SCREEN);
+  movie.setFullscreen(false);
+  assert.deepEqual([movie.displayState, movie.viewport], ['normal', { ...FRAME, width: 500 }]);
+});

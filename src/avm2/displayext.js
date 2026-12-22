@@ -160,7 +160,7 @@ export function installDisplayExtras(vm, { movie, display, D, xform, setXform, g
     if (!SCALE_MODES.includes(str(v))) vm.throwError('ArgumentError', 2008, 'Parameter scaleMode must be one of the accepted values.');
     movie.setScaleMode(str(v));
   });
-  accessor(ST, 'align', () => movie.align, (_, v) => { const s = v === null || v === undefined ? '' : str(v).toUpperCase(); movie.align = [...'TBLR'].filter((k) => s.includes(k)).join(''); });
+  accessor(ST, 'align', () => [...'TBLR'].filter((k) => movie.align.includes(k)).join(''), (_, v) => { const s = v === null || v === undefined ? '' : str(v).toUpperCase(); movie.align = [...'TBLR'].filter((k) => s.includes(k)).join(''); });
   accessor(ST, 'frameRate', () => movie.frameRate, (_, v) => { const n = num(v); if (n > 0) movie.frameRate = Math.min(n, 1000); });
   accessor(ST, 'focus', () => (movie.focus ? display.wrap(movie.focus) : null), (_, v) => { movie.setFocus(v instanceof ASObject && v.klass?.isSubclassOf(c.InteractiveObject) ? v.display : null); });
   method(ST, 'invalidate', () => {});

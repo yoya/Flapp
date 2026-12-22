@@ -168,7 +168,7 @@ const PROGRESS = readFileSync(new URL('fixtures/as-streamprogress.swf', import.m
 
 // 要素を 1 つ作る。fetch は、requests に { url, signal, give, close } を積んで、give したバイト列を本文として返す。
 async function playerSetup(t, headers = {}) {
-  const saved = Object.fromEntries(['document', 'window', 'location', 'fetch', 'AudioContext', 'OffscreenCanvas', 'addEventListener'].map((k) => [k, globalThis[k]]));
+  const saved = Object.fromEntries(['document', 'window', 'location', 'fetch', 'AudioContext', 'OffscreenCanvas', 'addEventListener', 'getComputedStyle'].map((k) => [k, globalThis[k]]));
   t.after(() => Object.assign(globalThis, saved));
   const anything = () => new Proxy(() => {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : key === 'then' ? undefined : anything()), apply: () => anything(), set: () => true });
   let canvas = null;
@@ -182,6 +182,7 @@ async function playerSetup(t, headers = {}) {
   globalThis.document = { createElement: element, querySelectorAll: () => [] };
   globalThis.window = new EventTarget();
   globalThis.addEventListener = () => {};
+  globalThis.getComputedStyle = () => ({ paddingLeft: '0px', paddingRight: '0px', paddingTop: '0px', paddingBottom: '0px' });
   globalThis.location = new URL('https://page.example/index.html');
   globalThis.AudioContext = class { state = 'running'; createAnalyser() { return { connect() {} }; } };
   globalThis.OffscreenCanvas = class { getContext() { return anything(); } };
@@ -198,7 +199,7 @@ async function playerSetup(t, headers = {}) {
   // 要素の土台（HTMLElement）は、このファイルの先頭で空のクラスにしてあるので、使う分だけを足す。
   const target = new EventTarget();
   const base = {
-    isConnected: true, matches: () => false, attachShadow: () => ({ append() {} }),
+    isConnected: true, matches: () => false, getClientRects: () => [{}], attachShadow: () => ({ append() {} }),
     addEventListener: (...args) => target.addEventListener(...args),
     dispatchEvent: (e) => { events.push([e.type, e.detail]); return target.dispatchEvent(e); },
     hasAttribute: (name) => attributes.has(name), getAttribute: (name) => attributes.get(name) ?? null,
@@ -510,4 +511,55 @@ test('flash-lite: 許していないか、ページが処理した FullScreen �
   assert.deepEqual(await run(), ['7', 'normal']);
   handle = (e) => e.preventDefault();
   assert.deepEqual(await run(), ['-1', 'normal']);
+});
+
+// ページが決めた枠の大きさ。probe（createElement('div') の 1 つ目）の高さが、決まった高さを表す。
+function frameOf(el, elements, first) {
+  const box = { width: first?.width ?? 0, height: first?.height ?? 0 };
+  const probe = elements.find((e) => e.className === 'probe');
+  Object.defineProperty(probe, 'offsetHeight', { get: () => box.height, configurable: true });
+  Object.defineProperties(el, { clientWidth: { get: () => box.width, configurable: true }, clientHeight: { get: () => box.height, configurable: true } });
+  return (width, height) => { Object.assign(box, { width, height }); window.dispatchEvent(new Event('resize')); };
+}
+async function framed(t, attributes, first) {
+  const all = await playerSetup(t);
+  const resize = frameOf(all.el, all.elements, first);
+  for (const [name, value] of Object.entries(attributes)) all.el.setAttribute(name, value);
+  all.el.setAttribute('src', 'movie.swf');
+  await settle();
+  all.requests[0].give(readFileSync(new URL('fixtures/asx-fullscreen.swf', import.meta.url)));
+  all.requests[0].close();
+  await settle();
+  return { ...all, resize };
+}
+
+test('枠: ページが縦と横を決めると、scale と salign に従って置く。全画面にはならない', async (t) => {
+  const { el, canvas, resize } = await framed(t, { scale: 'NoScale', salign: 'tl' }, { width: 400, height: 300 });
+  const { movie } = el;
+  assert.deepEqual([movie.stageSize(), movie.scaleMode, movie.align, movie.displayState], [{ width: 400, height: 300 }, 'noScale', 'LT', 'normal']);
+  assert.deepEqual([canvas.style.position, canvas.style.width, canvas.style.height], ['absolute', '400px', '300px']);
+  movie.traces.length = 0;
+  resize(500, 300);
+  assert.deepEqual(movie.stageSize(), { width: 500, height: 300 });
+  resize(0, 0); // 大きさの指定が無くなった
+  assert.deepEqual([movie.viewport, movie.stageSize(), canvas.style.position], [null, { width: 240, height: 160 }, '']);
+});
+
+test('枠: 片方しか決まっていなければ、ステージの大きさのまま。知らない scale は showAll', async (t) => {
+  const { el, canvas } = await framed(t, { scale: 'xx' }, { width: 400, height: 0 });
+  assert.deepEqual([el.movie.viewport, el.movie.scaleMode, canvas.style.position], [null, 'showAll', '']);
+});
+
+test('枠: 全画面から出ると、枠の大きさに戻る。隠れている間は、大きさを変えない', async (t) => {
+  const { el, resize } = await framed(t, {}, { width: 400, height: 300 });
+  const { movie } = el;
+  el.removeAttribute = () => {};
+  Object.assign(window, { screen: { width: 1000, height: 600 } });
+  el.enterFullscreen();
+  assert.equal(movie.displayState, 'fullScreen');
+  el.exitFullscreen();
+  assert.deepEqual([movie.displayState, movie.viewport.width, movie.viewport.height], ['normal', 400, 300]);
+  el.getClientRects = () => [];
+  resize(0, 0);
+  assert.equal(movie.viewport.width, 400);
 });

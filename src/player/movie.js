@@ -222,6 +222,9 @@ export class Movie {
    *             ビットマップ）だけに使う。省略すると、それらの画素は透明（読み込んだ画像）か白（クラスのビットマップ）になる
    *   rasterize: (movie, 表示オブジェクト, 行列, 幅, 高さ) => RGBA   表示オブジェクトを画像に描く処理（AS3 の BitmapData.draw 用。
    *             ブラウザでは CanvasRenderer の rasterizer()）。省略すると、表示オブジェクトの draw は警告を残して何もしない
+   *   viewport: ステージを映す枠の大きさ { width, height, ratio }（px）。省略すると、ステージと同じ。後から変えるときは setViewport
+   *   scaleMode: 枠への合わせ方の初期値（'showAll' / 'noBorder' / 'exactFit' / 'noScale'。既定は 'showAll'）。スクリプトが変えられる
+   *   align: 揃える辺の初期値（T B L R のうち、含むもの。既定は中央）。スクリプトが変えられる
    *   fullscreen: スクリプトによる全画面の出入り。省略すると、スクリプトが頼んでも何も起きない（許されていることにはなる）。
    *             allowed: () => 許しているか、screen: () => { width, height }（画面の大きさ）、exit: () => void、
    *             allowedInteractive?: () => 真なら fullScreenInteractive を許す（AS3 の allowsFullScreenInteractive）、
@@ -475,7 +478,7 @@ export class Movie {
   #instanceNames = 0;
 
   /** 直接は使わず Movie.load() を使う（ビットマップの展開が非同期のため）。 */
-  constructor(swf, { maxInstances = 100000, maxBitmapPixels = 1 << 26, trace, now, random, avm = {}, encoding = 'windows-1252', onRequest, language = 'en', audio, rasterize, fullscreen, media, video, matchPlayer = false, network, storage, decodeImage, fscommand2, vp6 } = {}) {
+  constructor(swf, { maxInstances = 100000, maxBitmapPixels = 1 << 26, trace, now, random, avm = {}, encoding = 'windows-1252', onRequest, language = 'en', audio, rasterize, viewport = null, scaleMode = 'showAll', align = '', fullscreen, media, video, matchPlayer = false, network, storage, decodeImage, fscommand2, vp6 } = {}) {
     this.media = media ?? null;
     this.decodeImage = decodeImage ?? null;
     this.network = network ?? null;
@@ -496,9 +499,9 @@ export class Movie {
     });
     this.frameSize = swf.frameSize; // twips
     // 表示領域 { width, height, ratio }（px）。null なら、ステージと同じ大きさ。ステージの置き方は view() が決める。
-    this.viewport = null;
-    this.scaleMode = 'showAll';
-    this.align = ''; // T B L R のうち、含むもの
+    this.viewport = this.#frame = viewport;
+    this.scaleMode = scaleMode;
+    this.align = [...'LTRB'].filter((side) => align.toUpperCase().includes(side)).join(''); // L T R B のうち、含むもの
     this.fullscreen = fullscreen ?? null;
     this.displayState = 'normal'; // 'fullScreen' / 'fullScreenInteractive'
     this.fullscreenFit = null; // 全画面での合わせ方をホストが決めるとき、'showAll' / 'noBorder' / 'exactFit'。null なら、スクリプトの scaleMode に従う
@@ -834,6 +837,7 @@ export class Movie {
     return { width, height };
   }
 
+  #frame = null; // 全画面でないときの表示領域（全画面から出ると、これに戻る）
   #fullLayout = false; // ステージを全画面の置き方にしているか（状態が変わって fullScreen のイベントが届く間は、まだ前のまま）
 
   #fit() { return this.#fullLayout ? this.fullscreenFit : null; }
@@ -876,16 +880,17 @@ export class Movie {
 
   /** ホストが、表示領域の大きさ { width, height, ratio }（px。null ならステージと同じ）を伝える。 */
   setViewport(viewport) {
+    if (this.displayState === 'normal') this.#frame = viewport;
     this.#guard(() => this.#relayout(() => { this.viewport = viewport; }));
     this.runActions();
   }
 
-  /** ホストが、全画面に入った（viewport はその大きさ）か、出たことを伝える。利用者が Esc で出たときや、ブラウザに断られたときも呼ぶ。 */
+  /** ホストが、全画面に入った（viewport はその大きさ）か、出た（元の表示領域に戻る）ことを伝える。利用者が Esc で出たときや、ブラウザに断られたときも呼ぶ。 */
   setFullscreen(on, viewport = null) {
     if (on && this.displayState !== 'normal') { this.setViewport(viewport); return; }
     if (on === (this.displayState !== 'normal')) return;
     this.#keyLimit = on ? this.fullscreen?.restrictKeys?.() || null : null;
-    this.#guard(() => this.#display(on ? 'fullScreen' : 'normal', viewport));
+    this.#guard(() => this.#display(on ? 'fullScreen' : 'normal', on ? viewport : this.#frame));
     this.runActions();
   }
 
@@ -895,7 +900,7 @@ export class Movie {
     if (state === 'normal') {
       this.fullscreen.exit();
       this.#keyLimit = null;
-      this.#display(state, null);
+      this.#display(state, this.#frame);
       return true;
     }
     const viewport = this.fullscreen.enter(state === 'fullScreenInteractive');
