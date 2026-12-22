@@ -254,6 +254,9 @@ sharp at any size (only above 4K is it drawn coarser and enlarged). The rules we
 - **Density of edges**: The real player rounds vertices to 1/4 pixel, divides each pixel into 4×4, and counts what is inside at the top of each row. Flapp moves the
   points of the outline so that the browser's drawing comes out close to this ([src/render/outline.js](src/render/outline.js)). There is a limit per frame on
   rebuilding outlines. When a script draws thousands of lines every frame, for example, the rest is left to the browser's own drawing.
+- **Unsmoothed bitmaps in Safari**: Safari (WebKit) ignores the setting for no smoothing when a canvas is filled with a pattern. Only in such browsers, the enlarged
+  picture is made in JavaScript before filling ([src/render/nearest.js](src/render/nearest.js)). SWFs that move several screen-sized bitmaps every frame get
+  slower by that much.
 - **Rotated text fields**: The real player does not show a `TextField` with a device font, border included, when it ends up rotated, skewed, or mirrored on the
   screen. Flapp hides it in the same way only with `matchPlayer: true` (`match-player`). Otherwise it shows the field, because readable text matters more.
 

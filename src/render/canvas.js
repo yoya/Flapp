@@ -19,6 +19,7 @@
 import { MovieClip } from '../player/movie.js';
 import { lift, multiply as multiply3D, project, transform as transform3D } from '../player/matrix3d.js';
 import { applyFilters } from './filters.js';
+import { patternsIgnoreSmoothing, sampleNearest } from './nearest.js';
 import { fillOutline, strokeOutline } from './outline.js';
 
 const GRADIENT_HALF = 16384; // グラデーションは (-16384, -16384)〜(16384, 16384) の正方形で定義される
@@ -28,6 +29,7 @@ const IDENTITY = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
 const OPAQUE_CX = { rm: 256, gm: 256, bm: 256, am: 0, ra: 0, ga: 0, ba: 0, aa: 255 };
 const TINT_CACHE_SIZE = 8;
 const MAX_BLENDED_PIXELS = 1 << 24; // #blendRight で作る画像の画素数の上限
+const MAX_ENLARGED_PIXELS = 1 << 24; // #enlarged で作って残しておく画像の画素数の合計の上限
 const MAX_GRADIENT_PERIODS = 256; // reflect / repeat のグラデーションで並べる周期の数の上限（その外は端の色）
 const LINEAR_RGB_STEPS = 32; // linearRGB のグラデーションで、色の指定の間に足す色の数 + 1
 const toLinear = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -136,6 +138,19 @@ function reachOf(op, space) {
   return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
 }
 
+// 描画命令 op の形が、行列 m で移した先で届く範囲（装置の画素。margin だけ広げ、width × height のキャンバスに収める）。
+function deviceBox(op, m, margin, { width, height }) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const c of op.path) {
+    for (let i = 1; i + 1 < c.length; i += 2) {
+      const x = m.a * c[i] + m.c * c[i + 1] + m.tx, y = m.b * c[i] + m.d * c[i + 1] + m.ty;
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    }
+  }
+  const x = Math.max(0, Math.floor(x0 - margin)), y = Math.max(0, Math.floor(y0 - margin));
+  return { x, y, width: Math.min(width, Math.ceil(x1 + margin)) - x, height: Math.min(height, Math.ceil(y1 + margin)) - y };
+}
+
 /**
  * 圧縮された画像（JPEG / PNG / GIF）を、乗算済みでない RGBA の画素にする（Movie.load の decodeImage オプション）。ブラウザのデコーダを使う。
  * @param {{ bytes: Uint8Array, type: string }} encoded
@@ -163,6 +178,8 @@ export class CanvasRenderer {
     this.decoding = new WeakSet(); // 復号を始めたビットマップ定義（読み込んだ画像など、prepare の後で現れたもの）
     this.decodes = new Set(); // 済んでいない復号（Promise）
     this.blended = new WeakMap(); // 画像 → { z, image }: 実機と同じに、横方向に右隣の画素を混ぜて拡大した画像（#blendRight）
+    this.pixels = new WeakMap(); // 画像 → 1 画素を 1 つの数にした中身（#enlarged）
+    this.enlarged = { total: 0, ids: 0, images: new Map() }; // 画像・大きさ・位置 → 補間なしで拡大した画像（#enlarged）
     this.layers = []; // 使い回すレイヤー
   }
 
@@ -250,7 +267,7 @@ export class CanvasRenderer {
    */
   #rasterize(movie, d, m, width, height) {
     const sub = new CanvasRenderer(new OffscreenCanvas(width, height));
-    Object.assign(sub, { movie, scale: { x: 1, y: 1 }, outlineBudget: OUTLINE_BUDGET, compiled: this.compiled, sliced: this.sliced, bitmaps: this.bitmaps, tinted: this.tinted, padded: this.padded, blended: this.blended, decoding: this.decoding, decodes: this.decodes });
+    Object.assign(sub, { movie, scale: { x: 1, y: 1 }, outlineBudget: OUTLINE_BUDGET, compiled: this.compiled, sliced: this.sliced, bitmaps: this.bitmaps, tinted: this.tinted, padded: this.padded, blended: this.blended, pixels: this.pixels, enlarged: this.enlarged, decoding: this.decoding, decodes: this.decodes });
     sub.base = { a: m.a / 20, b: m.b / 20, c: m.c / 20, d: m.d / 20, tx: m.tx, ty: m.ty };
     sub.#drawContent(sub.ctx, d, sub.base, IDENTITY_CX, false);
     return sub.ctx.getImageData(0, 0, width, height).data;
@@ -652,7 +669,9 @@ export class CanvasRenderer {
     ctx.setTransform(m.a, m.b, m.c, m.d, m.tx, m.ty);
     ctx.transform(space.a, space.b, space.c, space.d, space.e, space.f);
     const inverse = ctx.getTransform().inverse(); // 輪郭を、塗りの定義空間へ移す
-    if (Number.isFinite(inverse.a) && this.#paint(ctx, style, cx, m, style.type === 'bitmap' && !style.repeat ? reachOf(op, space) : null)) {
+    const painted = Number.isFinite(inverse.a) && this.#paint(ctx, style, cx, m, op, style.type === 'bitmap' && !style.repeat ? reachOf(op, space) : null);
+    if (painted === 'device') ctx.fill(outline, rule);
+    else if (painted) {
       const path = new Path2D();
       path.addPath(outline, inverse);
       ctx.fill(path, rule);
@@ -699,8 +718,9 @@ export class CanvasRenderer {
   }
 
   // グラデーションかビットマップの塗りを、ctx の fillStyle にする（ctx の変換は、塗りの定義空間に合わせておく）。
-  // 描けない（未定義・未復号のビットマップ）なら偽。
-  #paint(ctx, style, cx, world, reach = null) {
+  // 描けない（未定義・未復号のビットマップ）なら偽。'device' を返したときは、ctx を装置の画素の座標に戻してあるので、そのまま塗る。
+  // op は描画命令、margin はその形より外へ描く量（線の太さの分。装置の画素）。
+  #paint(ctx, style, cx, world, op, reach = null, margin = 1) {
     if (style.type === 'bitmap') {
       const def = style.bitmap ?? this.movie.dictionary.get(style.bitmapId); // スクリプトが作ったビットマップは、直接持っている
       const source = def?.type === 'bitmap' && this.#bitmapSource(def, cx);
@@ -709,6 +729,18 @@ export class CanvasRenderer {
       ctx.imageSmoothingEnabled = style.smooth && !old.nearest;
       ctx.globalAlpha = source.alpha;
       const blended = style.blendRight && !style.smooth && this.#blendRight(ctx, source.image);
+      if (!ctx.imageSmoothingEnabled && patternsIgnoreSmoothing()) {
+        const t = ctx.getTransform().inverse();
+        const to = { a: t.a, b: t.b, c: t.c, d: t.d, e: t.e - old.du, f: t.f - old.dv };
+        if (blended) for (const k of ['a', 'c', 'e']) to[k] = t[k] * blended.z; // 横に拡大済みの画像
+        resetTransform(ctx);
+        const box = deviceBox(op, world, margin, ctx.canvas);
+        if (!(box.width > 0 && box.height > 0)) return false;
+        const pattern = ctx.createPattern(this.#enlarged(blended ? blended.image : source.image, to, box, style.repeat), 'no-repeat');
+        pattern.setTransform(new DOMMatrix([1, 0, 0, 1, box.x, box.y]));
+        ctx.fillStyle = pattern;
+        return 'device';
+      }
       if (blended) {
         // 横方向は、装置の画素に合わせて拡大済みの画像を使う。
         const pattern = ctx.createPattern(blended.image, 'no-repeat');
@@ -816,16 +848,18 @@ export class CanvasRenderer {
     target.globalCompositeOperation = 'source-in';
     target.setTransform(m.a, m.b, m.c, m.d, m.tx, m.ty);
     target.transform(space.a, space.b, space.c, space.d, space.e, space.f);
-    if (this.#paint(target, fill, cx, m)) {
+    const painted = this.#paint(target, fill, cx, m, op, null, line.width * 4);
+    if (painted === 'device') target.fillRect(0, 0, layer.canvas.width, layer.canvas.height);
+    else if (painted) {
       const inverse = target.getTransform().inverse();
       const { width: w, height: h } = layer.canvas;
       const corners = [[0, 0], [w, 0], [0, h], [w, h]].map(([px, py]) => inverse.transformPoint(new DOMPoint(px, py)));
       const xs = corners.map((p) => p.x);
       const ys = corners.map((p) => p.y);
       target.fillRect(Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-      target.globalAlpha = 1;
-      this.#composite(ctx, layer, 'source-over');
     }
+    target.globalAlpha = 1;
+    if (painted) this.#composite(ctx, layer, 'source-over');
     this.#releaseLayer(layer);
   }
 
@@ -928,6 +962,37 @@ export class CanvasRenderer {
     ctx.drawImage(padded, 0, h, w + 2, 1, 0, h + 1, w + 2, 1); // 下（角を含む）
     this.padded.set(image, padded);
     return padded;
+  }
+
+  // 画像を、装置の画素の範囲 box に、補間なしで描いたもの（render/nearest.js）。大きさと、画素に対する端数の位置が同じなら、前に作ったものを
+  // 使う（同じ図形を並べたり、画素の単位で動かしたりする間は、作り直さない）。
+  #enlarged(image, to, box, repeat) {
+    let source = this.pixels.get(image);
+    if (!source) {
+      const c = new OffscreenCanvas(image.width, image.height).getContext('2d', { willReadFrequently: true });
+      c.drawImage(image, 0, 0);
+      source = { data: new Uint32Array(c.getImageData(0, 0, image.width, image.height).data.buffer), width: image.width, height: image.height, id: ++this.enlarged.ids };
+      this.pixels.set(image, source);
+    }
+    // box の左上から見た行列。繰り返す画像は、1 周期の中の位置だけが絵を決める。
+    const cycle = (v, n) => (repeat ? v - Math.floor(v / n) * n : v);
+    const at = { ...to, e: cycle(to.a * box.x + to.c * box.y + to.e, source.width), f: cycle(to.b * box.x + to.d * box.y + to.f, source.height) };
+    const { images } = this.enlarged;
+    const key = `${source.id},${repeat},${box.width},${box.height},${[at.a, at.b, at.c, at.d, at.e, at.f].map((v) => Math.round(v * 1e6)).join()}`;
+    let canvas = images.get(key);
+    if (canvas) { images.delete(key); images.set(key, canvas); return canvas; } // 最後に使ったものを、後ろへ
+    const size = box.width * box.height;
+    const out = sampleNearest(source, at, { x: 0, y: 0, width: box.width, height: box.height }, repeat);
+    canvas = new OffscreenCanvas(box.width, box.height);
+    canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(out.buffer), box.width, box.height), 0, 0);
+    images.set(key, canvas);
+    this.enlarged.total += size;
+    for (const [k, c] of images) { // 上限を超えたら、使っていないものから捨てる
+      if (this.enlarged.total <= MAX_ENLARGED_PIXELS) break;
+      images.delete(k);
+      this.enlarged.total -= c.width * c.height;
+    }
+    return canvas;
   }
 
   /**
