@@ -1,0 +1,6 @@
+root 1,0 wait=1 mc 2,3/3 wait=1 three=true none=true '2'=false 2.5=true 0=true '-1'=true ' 3'=false '03'=false mc:9=false
+root 1,0 wait=1 mc 3,3/3 wait=1 three=true none=true '2'=false 2.5=true 0=true '-1'=true ' 3'=false '03'=false mc:9=false
+root 2,1 wait=12 mc 3,3/3 wait=12 three=true none=true '2'=true 2.5=true 0=true '-1'=true ' 3'=false '03'=false mc:9=false
+root 3,2 wait=123 mc 3,3/3 wait=123 three=true none=true '2'=true 2.5=true 0=true '-1'=true ' 3'=true '03'=true mc:9=false
+root 4,3 wait=1234 mc 3,3/3 wait=1234 three=true none=true '2'=true 2.5=true 0=true '-1'=true ' 3'=true '03'=true mc:9=false
+root 4,4 wait=1234567 mc 3,3/3 wait=1234567 three=true none=true '2'=true 2.5=true 0=true '-1'=true ' 3'=true '03'=true mc:9=true

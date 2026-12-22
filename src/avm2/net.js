@@ -232,7 +232,7 @@ export function installNet(vm, movie) {
     getters: {
       url: (self) => (info(self).root ? movie.url ?? '' : info(self).url ?? null), loaderURL: () => movie.url ?? '',
       // 大きさは、圧縮された SWF でも、ファイルそのものの大きさ（AS1 / AS2 の getBytesTotal は展開後の大きさ。実機で確認）。
-      bytesLoaded: (self) => (info(self).root ? movie.fileSize : info(self).size ?? 0), bytesTotal: (self) => (info(self).root ? movie.fileSize : info(self).size ?? 0),
+      bytesLoaded: (self) => (info(self).root ? movie.loadedSize : info(self).size ?? 0), bytesTotal: (self) => (info(self).root ? movie.fileSize : info(self).size ?? 0),
       width: (self) => ready(self, info(self).root ? stageSize('x') : info(self).width), height: (self) => ready(self, info(self).root ? stageSize('y') : info(self).height),
       frameRate: (self) => swfOnly(self, (swf) => swf.frameRate), swfVersion: (self) => swfOnly(self, (swf) => swf.version),
       actionScriptVersion: (self) => swfOnly(self, (swf) => swf.actionScriptVersion),
@@ -249,13 +249,22 @@ export function installNet(vm, movie) {
   let stageInfo = null;
   /** 表示オブジェクトの loaderInfo。メインのムービーに属するものは、どれも同じオブジェクトを返す（ステージのものは別）。 */
   display.loaderInfo = (stage) => (stage ? (stageInfo ??= loaderInfo({ root: true })) : (rootInfo ??= loaderInfo({ root: true })));
-  /** 最初のフレームの処理が終わったら呼ばれる。メインのムービーの loaderInfo に、init、progress、complete を順に届ける。 */
+  /** 最初のフレームの処理が終わったら呼ばれる。メインのムービーの loaderInfo に、init、progress、（全部届いていれば）complete を順に届ける。 */
   display.loaded = () => {
     loaded = true;
+    if (rootInfo) display.send(rootInfo, c.Event, ['init']);
+    display.progress();
+    if (!movie.loading) display.finished();
+  };
+  /** メインのムービーのデータが届いた。 */
+  display.progress = () => {
+    if (rootInfo) display.send(rootInfo, c.ProgressEvent, ['progress', false, false, movie.loadedSize, movie.fileSize]);
+  };
+  /** メインのムービーの受信が終わった。途中で切れていれば、complete の代わりに ioError を届ける。 */
+  display.finished = () => {
     if (!rootInfo) return;
-    display.send(rootInfo, c.Event, ['init']);
-    display.send(rootInfo, c.ProgressEvent, ['progress', false, false, movie.fileSize, movie.fileSize]);
-    display.send(rootInfo, c.Event, ['complete']);
+    if (movie.loadError) display.send(rootInfo, c.IOErrorEvent, ['ioError', false, false, 'Error #2036: Load Never Completed.', 2036]);
+    else display.send(rootInfo, c.Event, ['complete']);
   };
   const contentInfo = (self) => (self.contentInfo ??= loaderInfo({ root: false, loader: self }));
   const ioError = (target, url, id, text) => {

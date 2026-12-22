@@ -232,6 +232,15 @@ setInterval(() => {
 }, 1000 / movie.frameRate);
 ```
 
+届いた分から再生するには、`Movie.load(bytes, options)` の代わりに `Movie.stream(source, options)` を使います。`source` は `fetch` の応答の
+`body` などで、`size` に全体のバイト数（`Content-Length`）を渡すと、AS3 の `bytesTotal` になります（省略すると、全部届くまで 0）。
+最初のフレームが届くと `Movie` が返り、残りは、`advance()` を呼ぶたびに、届いた分を足します。
+
+```js
+const res = await fetch('movie.swf');
+const movie = await Movie.stream(res.body, { size: Number(res.headers.get('Content-Length')) || undefined });
+```
+
 入力は `movie.mouseMove(x, y)`（twips）、`mouseDown()`、`mouseUp()`、`keyDown(code, ascii, { shift, ctrl, alt })`、`keyUp(code)` で伝えます。
 打ち込まれた文字は、キーが押されたこと（`keyDown`）とは別に `movie.textInput(text)` で渡します（フォーカスのある入力フィールドへ入ります。
 ブラウザでの使い方は [web/flapp.js](web/flapp.js) の `attachInput`）。クリックでフォーカスが移り、Tab で次の入力フィールドへ移ります。

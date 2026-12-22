@@ -93,8 +93,10 @@ export async function* readSWF(source, { maxLength = 256 * 1024 * 1024 } = {}) {
 }
 
 /**
- * SWF を少しずつ読んで、ルートのフレーム（ShowFrame まで）が揃うたびに、そこまでのタグを返す: { header, tags, warnings, end }。
- * 一度に何フレームも届けば、まとめて返す。end は、最後の 1 つだけ { complete, error, received }（readSWF の end と同じ）で、ほかは null。
+ * SWF を少しずつ読んで、データが届くたびに、ルートのフレームが揃ったところ（ShowFrame）までのタグを返す:
+ * { header, tags, received, decoded, warnings, end }。最初の 1 つには、必ず 1 フレーム以上が入る（End だけが届いた場合を除く）。
+ * その後は、フレームが揃わなくても、大きさ（received と decoded。readSWF と同じ）を伝えるために、tags が空のものを返す。
+ * end は、最後の 1 つだけ { complete, error, received }（readSWF の end と同じ）で、ほかは null。
  * 最初の 1 つは、続けて届いてくる分も含める。実機は、1 フレーム目のスクリプトを動かす前に、もう届いている分を全部読むので、
  * すぐ全部届く SWF では、1 フレーム目から後ろのラベルへも移れる（実機で確認）。
  * ルートにストリーム音（SoundStreamBlock）があるフレームからは、最後まで届いてから、まとめて 1 つで返す
@@ -110,6 +112,7 @@ export async function* readFrames(source, options) {
   }, options);
   let header = null, tags = [], warnings = [], hold = false;
   let ready = 0; // tags のうち、最後の ShowFrame までの数
+  let size = null; // まだ返していない { received, decoded }
   let deadline = 0; // 最初の 1 つを返すまでの期限。返した後は Infinity
   try {
     for (;;) {
@@ -118,18 +121,21 @@ export async function* readFrames(source, options) {
         deadline ||= performance.now() + FIRST_WAIT;
         if (performance.now() >= deadline || !await settles(next, FIRST_QUIET)) deadline = Infinity;
       }
-      if (ready && deadline === Infinity) {
-        yield { header, tags: tags.splice(0, ready), warnings: warnings.splice(0), end: null };
+      if (size && deadline === Infinity) {
+        yield { header, tags: tags.splice(0, ready), ...size, warnings: warnings.splice(0), end: null };
         ready = 0;
+        size = null;
       }
       const part = (await next).value;
+      const { received, decoded } = part;
       warnings.push(...part.warnings);
       if (part.type === 'header') {
         header = part;
       } else if (part.type === 'end') {
-        yield { header, tags, warnings, end: part };
+        yield { header, tags, received, decoded, warnings, end: part };
         return;
       } else {
+        size = { received, decoded };
         for (const tag of part.tags) {
           tags.push(tag);
           if (tag.code === TAG_SOUND_STREAM_BLOCK) hold = true;

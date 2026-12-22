@@ -227,6 +227,15 @@ setInterval(() => {
 }, 1000 / movie.frameRate);
 ```
 
+To play a SWF as it arrives, use `Movie.stream(source, options)` instead of `Movie.load(bytes, options)`. `source` is, for example, the `body` of a `fetch` response.
+When `size` is given the total number of bytes (`Content-Length`), it becomes `bytesTotal` in AS3 (when omitted, `bytesTotal` is 0 until the whole file has arrived).
+The `Movie` is returned when the first frame has arrived; after that, each call to `advance()` adds what has arrived.
+
+```js
+const res = await fetch('movie.swf');
+const movie = await Movie.stream(res.body, { size: Number(res.headers.get('Content-Length')) || undefined });
+```
+
 Input is passed with `movie.mouseMove(x, y)` (in twips), `mouseDown()`, `mouseUp()`, `keyDown(code, ascii, { shift, ctrl, alt })`, and `keyUp(code)`.
 Typed characters are passed with `movie.textInput(text)`, separately from the key press (`keyDown`); they go into the focused input field.
 For how the browser uses it, see `attachInput` in [web/flapp.js](web/flapp.js). A click moves the focus, and Tab moves to the next input field.

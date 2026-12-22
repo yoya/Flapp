@@ -206,13 +206,16 @@ export class Movie {
    * 途中で切れると、届いた最後のフレームで止まる（先頭へは戻らない。実機と同じ）。ムービーを捨てるときは、source の方を止めること
    * （fetch なら AbortController）。
    * @param {ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>} source  SWF のバイト列（圧縮されたままでよい。readSWF を参照）
-   * @param {object} [options]  load と同じ
+   * @param {object} [options]  load と同じもののほか、
+   *   size: source 全体のバイト数（圧縮されたままの大きさ。HTTP の Content-Length）。AS3 の bytesTotal になる。省略すると、実機と
+   *         同じく、全部届くまで 0
    */
   static async stream(source, options = {}) {
     const frames = readFrames(source, options);
     try {
-      const { header, tags, warnings, end } = (await frames.next()).value;
-      const movie = new Movie({ ...header, fileSize: end?.received ?? header.fileLength, tags, warnings, partial: true, end }, options);
+      const { header, ...first } = (await frames.next()).value;
+      const { end } = first;
+      const movie = new Movie({ ...header, ...first, fileSize: options.size ?? 0, partial: true }, options);
       await movie.#start();
       if (!end) movie.received = movie.#receive(frames);
       return movie;
@@ -233,7 +236,7 @@ export class Movie {
     }
     if (this.avm2) {
       this.#framePhase(); // AS3: 1 フレーム目の frameConstructed、フレームスクリプト、exitFrame
-      this.#guard(() => this.avm2.display.loaded()); // 読み込みが済んだことを loaderInfo に伝える
+      this.#guard(() => this.avm2.display.loaded()); // 最初のフレームまで（全部届いていれば、読み込みが済んだこと）を loaderInfo に伝える
     }
     this.runActions(); // 1 フレーム目のアクション
   }
@@ -254,7 +257,7 @@ export class Movie {
         this.#arrived.push(batch);
       }
     } catch (e) {
-      this.#arrived.push({ tags: [], warnings: [], end: { complete: false, error: e, received: 0 } });
+      this.#arrived.push({ tags: [], warnings: [], end: { complete: false, error: e } });
     }
   }
 
@@ -298,7 +301,10 @@ export class Movie {
   // 受け取ったフレームを足す。スクリプトの途中で定義やフレームが増えないように、advance() の始めだけで行う（DoABC はここで動く）。
   #commitArrived() {
     if (!this.#arrived.length) return;
-    for (const { tags, warnings, prepared, end } of this.#arrived.splice(0)) {
+    const before = this.loadedSize;
+    for (const { tags, received, decoded, warnings, prepared, end } of this.#arrived.splice(0)) {
+      this.loadedSize = received ?? this.loadedSize;
+      this.loadedLength = decoded ?? this.loadedLength;
       for (const w of warnings) this.warn(w);
       this.#rootState.prepared = prepared;
       this.#readTimeline(this.#rootState, tags, null, this.library);
@@ -307,10 +313,18 @@ export class Movie {
     }
     this.root.resumeGoto();
     this.runActions();
+    // AS3: 進捗を loaderInfo に伝える。enterFrame より前で、続けて届いた分は 1 回にまとまる（実機で確認）。
+    const display = this.avm2?.display;
+    if (this.loadedSize !== before) this.#guard(() => display?.progress());
+    if (!this.loading) this.#guard(() => display?.finished());
   }
 
   #endLoading({ complete, error, received }) {
-    if (complete) this.fileSize = received;
+    if (complete) {
+      this.fileSize = received;
+      this.loadedLength = this.fileLength;
+    }
+    this.loadError = error;
     this.#closeTimeline(this.#rootState);
     if (complete) this.rootTimeline.partial = false; // 切れたときは、フレームが足りないままにする（最後のフレームで待ち続ける）
     if (error) this.warn(`loading stopped: ${error.message}`);
@@ -346,6 +360,9 @@ export class Movie {
     this.legacy = swf.version < 6 ? new LegacyText(encoding) : null; // SWF 5 以前の文字列の扱い
     this.fileLength = swf.fileLength; // 展開後の大きさ（AS1 / AS2 の getBytesTotal）
     this.fileSize = swf.fileSize; // ファイルそのものの大きさ（AS3 の loaderInfo.bytesTotal）
+    this.loadedLength = swf.decoded ?? swf.fileLength; // fileLength と fileSize のうち、届いた分（getBytesLoaded と bytesLoaded）
+    this.loadedSize = swf.received ?? swf.fileSize;
+    this.loadError = null; // 受信が途中で切れた理由
     this.frameSize = swf.frameSize; // twips
     this.frameRate = swf.frameRate;
     this.warnings = [...swf.warnings];

@@ -485,6 +485,8 @@ export class AVM1 {
     const clip = () => (frame.target?.isMovieClip ? frame.target : null);
 
     let pc = start;
+    // 後に続く n 個の命令を飛ばす（WaitForFrame で、フレームがまだ届いていないとき）。
+    const skip = (n) => { for (; n > 0 && pc < end; n--) pc += code[pc] >= 0x80 && pc + 2 < end ? 3 + view.getUint16(pc + 1, true) : 1; };
     while (pc < end) {
       if (--this.steps < 0) throw new AVMError('script runs too long');
       const op = code[pc++];
@@ -521,7 +523,7 @@ export class AVM1 {
           this.navigate({ ...req, data: '' });
           break;
         }
-        case 0x8a: break; // WaitForFrame: 全フレーム読み込み済みなので飛ばさない
+        case 0x8a: if (clip()?.frameLoaded(view.getUint16(data, true) + 1) === false) skip(code[data + 2]); break; // WaitForFrame
         case 0x8b: { // SetTarget
           const [path] = string(data);
           frame = this.#retarget(frame, path === '' ? undefined : this.resolvePath(frame, path) ?? null);
@@ -706,7 +708,11 @@ export class AVM1 {
           break;
         }
         case 0x28: clip()?.clip.movie.stopDrag(); break; // EndDrag
-        case 0x8d: pop(); break; // WaitForFrame2
+        case 0x8d: { // WaitForFrame2
+          const spec = pop();
+          if (clip()?.frameLoaded(spec) === false) skip(code[data]);
+          break;
+        }
         case 0x9a: { // GetURL2: 要求を記録して、移動や変数の読み込みはホストに任せる（ムービーの読み込みは行わない）
           // フラグのビットの並びは、仕様書の表とは逆になっている（実機で確認）: 最上位が「変数を読み込む」、次が「対象がクリップ」、
           // 下位 2 ビットが送るときのメソッド（1: GET、2: POST）。

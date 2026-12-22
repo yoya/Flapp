@@ -1,0 +1,16 @@
+constructor cur=1 loaded=1 bytes=1952/1960
+script 1 cur=1 loaded=1 bytes=1952/1960
+init false false cur=1 loaded=1 bytes=1952/1960
+progress 1952/1960 false false cur=1 loaded=1 bytes=1952/1960
+enterFrame cur=1 loaded=1 bytes=1952/1960
+progress 1954/1960 false false cur=1 loaded=2 bytes=1954/1960
+enterFrame cur=2 loaded=2 bytes=1954/1960
+script 2 cur=2 loaded=2 bytes=1954/1960
+progress 1956/1960 false false cur=2 loaded=3 bytes=1956/1960
+enterFrame cur=3 loaded=3 bytes=1956/1960
+script 3 cur=3 loaded=3 bytes=1956/1960
+progress 1958/1960 false false cur=3 loaded=4 bytes=1958/1960
+enterFrame cur=4 loaded=4 bytes=1958/1960
+script 4 cur=4 loaded=4 bytes=1958/1960
+progress 1960/1960 false false cur=4 loaded=4 bytes=1960/1960
+complete false false cur=4 loaded=4 bytes=1960/1960

@@ -250,6 +250,16 @@ export class MovieClipObject extends AVMObject {
     this.clip.gotoFrame(n, play);
   }
 
+  /**
+   * WaitForFrame / WaitForFrame2 の条件。受け取っている間は、対象がスプライトでも、メインのムービーの届いたフレームと比べる。
+   * 整数として読めない指定と、全部届いた後は、いつも真（存在しないフレームでも。実機で確認）。
+   */
+  frameLoaded(frame) {
+    const { movie, library } = this.clip;
+    const n = /^\s*(\d+)$/.exec(toStr(this.vm, frame).split(':').pop());
+    return !library.main || !movie.rootTimeline.partial || !n || Number(n[1]) <= movie.rootTimeline.length;
+  }
+
   /** ActionCall 用: 指定フレームのアクション列。 */
   frameActions(frame) {
     const n = this.clip.frameNumber(typeof frame === 'number' ? frame : toStr(this.vm, frame));
@@ -293,7 +303,7 @@ export function installMovieClip(vm) {
     getInstanceAtDepth: (self, [depth]) => self.clip.children.get(depthArg(depth))?.scriptObject?.(),
     // 読み込んだクリップは、読み込んだファイルの大きさ（読み込みの途中は 0）。ルートは、ムービーの展開後の大きさ。
     // ほかのクリップは、定義の中のタグの大きさで、スクリプトが作った空のクリップは 0（実機で確認）。
-    getBytesLoaded: (self) => self.clip.loadInfo?.loaded ?? (self.clip === self.clip.movie.root ? self.clip.movie.fileLength : self.clip.character.size ?? 0),
+    getBytesLoaded: (self) => self.clip.loadInfo?.loaded ?? (self.clip === self.clip.movie.root ? self.clip.movie.loadedLength : self.clip.character.size ?? 0),
     getBytesTotal: (self) => self.clip.loadInfo?.total ?? (self.clip === self.clip.movie.root ? self.clip.movie.fileLength : self.clip.character.size ?? 0),
     swapDepths: (self, [target]) => {
       const parent = self.clip.parent;

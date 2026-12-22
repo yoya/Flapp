@@ -232,14 +232,15 @@ async function play(parts, { failure, after = 20, ...options } = {}) {
   const source = new ReadableStream({ start: (c) => { give = c; } });
   let time = 0;
   give.enqueue(parts[0]);
-  const movie = await Movie.stream(source, { now: () => time, random: () => 0.5, ...options });
+  const size = parts.reduce((n, part) => n + part.length, 0);
+  const movie = await Movie.stream(source, { now: () => time, random: () => 0.5, size, ...options });
   const advance = (n) => { for (let i = 0; i < n; i++) { time += 1000 / movie.frameRate; movie.advance(); } };
   for (const part of parts.slice(1)) {
     advance(TICKS);
     give.enqueue(part);
     await settle();
   }
-  if (failure) give.error(failure); else give.close();
+  if (failure) { advance(TICKS); give.error(failure); } else give.close();
   await settle();
   advance(after);
   return movie;
@@ -303,4 +304,40 @@ test('最初のフレームより前に失敗したら、Movie.stream がその�
   let cancelled = false;
   await assert.rejects(Movie.stream(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array(16)), cancel: () => { cancelled = true; } })), /signature|SWF/i);
   assert.equal(cancelled, true);
+});
+
+test('AS3 の進捗: 切れたら complete の代わりに ioError、長さが分からなければ bytesTotal は 0', async () => {
+  const bytes = files.find(([f]) => f === 'as3-streamprogress.swf')[1];
+  const parts = await byFrame(bytes);
+  const [a, b] = [parts[0].length, parts[0].length + parts[1].length];
+  const cut = await play(parts.slice(0, 2), { size: bytes.length, failure: new Error('connection lost') });
+  // 実機（2 フレーム目まで送って切ったとき）と同じ
+  assert.deepEqual(cut.traces.slice(2), [
+    `init false false cur=1 loaded=1 bytes=${a}/1960`, `progress ${a}/1960 false false cur=1 loaded=1 bytes=${a}/1960`, `enterFrame cur=1 loaded=1 bytes=${a}/1960`,
+    `progress ${b}/1960 false false cur=1 loaded=2 bytes=${b}/1960`, `enterFrame cur=2 loaded=2 bytes=${b}/1960`, `script 2 cur=2 loaded=2 bytes=${b}/1960`,
+    `ioError #2036 false false cur=2 loaded=2 bytes=${b}/1960`,
+  ]);
+  const unknown = await play(parts, { size: undefined });
+  assert.ok(unknown.traces.includes(`progress ${b}/0 false false cur=1 loaded=2 bytes=${b}/0`));
+  assert.match(unknown.traces.at(-1), /^complete /);
+});
+
+test('フレームが揃わなくても、届いた大きさは進む', async () => {
+  const pad = tag(777, new Array(1000).fill(0));
+  const bytes = swf({ version: 8, frames: 2, tags: [ShowFrame(), pad, pad, ShowFrame(), End()] });
+  const head = bytes.length - 2 * (1000 + 6) - 4;
+  const movie = await play([bytes.slice(0, head), bytes.slice(head, head + 1500), bytes.slice(head + 1500)], { after: 0 });
+  assert.equal(movie.loadedLength, head + 1500);
+  assert.equal(movie.rootTimeline.length, 1);
+  movie.advance();
+  assert.deepEqual([movie.loadedLength, movie.loadedSize, movie.rootTimeline.length], [bytes.length, bytes.length, 2]);
+});
+
+test('WaitForFrame: フレームが届いていなければ、後に続く命令を指定の数だけ飛ばす', async () => {
+  const say = (s) => [0x96, s.length + 2, 0, 0, ...Buffer.from(s), 0, 0x26]; // Push と Trace の 2 命令
+  const wait = (frame) => [0x8a, 3, 0, frame, 0, 2]; // 飛ばすのは 2 命令
+  const script = tag(12, [...wait(0), ...say('one'), ...wait(1), ...say('two'), ...say('end'), 0]);
+  const bytes = swf({ version: 8, frames: 2, tags: [script, ShowFrame(), ShowFrame(), End()] });
+  assert.deepEqual((await play([bytes.slice(0, -4), bytes.slice(-4)], { after: 0 })).traces, ['one', 'end']);
+  assert.deepEqual((await Movie.load(bytes)).traces, ['one', 'two', 'end']);
 });

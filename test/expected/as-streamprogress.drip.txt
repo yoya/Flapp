@@ -1,0 +1,7 @@
+script 1 cur=1 loaded=0/4 bytes=889/988 child=8/8 8/8 wait=1
+cur=2 loaded=1/4 bytes=932/988 child=8/8 8/8 wait=12
+script 2 cur=2 loaded=1/4 bytes=932/988 child=8/8 8/8 wait=12
+cur=3 loaded=2/4 bytes=975/988 child=8/8 8/8 wait=123
+script 3 cur=3 loaded=2/4 bytes=975/988 child=8/8 8/8 wait=123
+cur=4 loaded=3/4 bytes=986/988 child=8/8 8/8 wait=1234
+cur=4 loaded=4/4 bytes=988/988 child=8/8 8/8 wait=123456789
