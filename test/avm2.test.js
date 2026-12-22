@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { ASThrown } from '../src/avm2/object.js';
 import { Movie } from '../src/player/movie.js';
 
@@ -216,4 +218,28 @@ test('SymbolClass のクラスの読み込みが例外を投げるとき: 止ま
   assert.equal(obj.klass.name, 'flash.display::MovieClip');
   assert.deepEqual(traces.slice(before), ['VerifyError: Error #1014']);
   for (let i = 0; i < 3; i++) movie.advance(); // 再生は続く
+});
+
+test('Loader: 表示リストに載っていない中身も再生が進み、unload の後も進み、unloadAndStop で止まる', async () => {
+  const network = { load: ({ url }) => readFileSync(new URL(url, new URL('fixtures/', import.meta.url))) };
+  const movie = await run('as3x-offlist3', 1000, { network, done: (m) => m.traces.length === 8 });
+  // 期待値は実機（デバッガ版）の trace。同じ SWF を、as3- の名前で動かして取った
+  assert.deepEqual(movie.traces, [0, 1, 2, 3, 4, 5, 6, 7].map((n) => `${n + 1} off=${n} on=${n} unload=${n} unloadAndStop=${Math.min(n, 2)}`));
+  assert.deepEqual(movie.warnings, []);
+});
+
+test('表示リストに載っていないクリップは、参照されなくなると回収され、進める対象に残らない', async () => {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc');
+  const movie = await run('as3-offlist2', 4);
+  const { avm2, loose } = movie;
+  const before = loose.size;
+  (() => { for (let i = 0; i < 50; i++) avm2.construct(avm2.classByName('Strip'), []); })();
+  assert.ok(loose.size >= before + 50);
+  for (let i = 0; i < 10 && loose.size > before; i++) {
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    gc();
+    movie.advance();
+  }
+  assert.ok(loose.size <= before + 1, `${before} → ${loose.size}`);
 });

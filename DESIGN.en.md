@@ -177,7 +177,7 @@ A SWF on the same site can be opened by URL, as in `?src=../test/fixtures/button
   classes are always treated as children of the loading domain), and the per-version script rules when an AS1 / 2 SWF of a different version is loaded
 - AVM2 bytecode verification (VerifyError) is not done. When a missing class is referenced, the error is found while the code runs, so the exception can differ from the real player
   (the real player gives #1014 when it defines a class whose parent class is missing; Flapp gives #1065 during the class's initialization).
-- A SWF loaded by a `Loader` that is not on the display list does not advance until it is put there (in the real player, it plays before that)
+- The order in which the frame scripts of clips that are not on the display list run. They run after those on the list, newest first (in the real player, the order changes with the contents of the frame)
 - Stage3D, RTMP / RTMFP, DRM, Pixel Bender, TLF, camera and microphone, printing, Worker
 - Nellymoser and Speex sound
 - Of text field input, right-to-left text is shown in reordered form, but reordering across a format change within one line, and the caret and selection positions (kept in string order), are not supported. The caret position set by clicking is measured with the device font's widths, so it can be about one character off from the real player

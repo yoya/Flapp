@@ -499,6 +499,9 @@ export class Movie {
     this.instances = 0;
     this.mouse = { x: 0, y: 0 }; // ステージ座標（twips）
     this.clips = []; // 作られた順のムービークリップ（フレームごとの実行順に使う）
+    // AS3: 表示リストに載っていないが、タイムラインの進むクリップ（new で作ったもの、スクリプトが外したもの、その子孫）の WeakRef。
+    // 実機と同じく、誰からも参照されなくなって回収されるまで進む。
+    this.loose = new Set();
     this.traces = []; // trace() の出力（options.trace が無い場合）
 
     // FileAttributes の ActionScript3 フラグが立っていれば AVM2 用。AVM1 のスクリプトは動かさない。
@@ -766,7 +769,9 @@ export class Movie {
     as3?.runTimers();
     this.clips = this.clips.filter((clip) => (clip.listed = !clip.removed));
     const clips = this.clips.slice();
+    const loose = this.#looseClips();
     for (let i = clips.length - 1; i >= 0; i--) if (!clips[i].removed && !clips[i].unloadPending) clips[i].tick();
+    for (const clip of loose) if (clip.loose) clip.tick();
     const arrived = as3?.arrivals.splice(0) ?? []; // Loader の中身は、enterFrame の後に作り、1 フレーム目のスクリプトの後に init を届ける（実機で確認）
     as3?.broadcast('enterFrame'); // AS3 の enterFrame は、再生ヘッドが進んだ後に届く（実機で確認）
     for (const { build } of arrived) this.#guard(build);
@@ -1434,6 +1439,8 @@ export class Movie {
   // AS3: フレームの後半。frameConstructed を配り、フレームに入ったクリップのフレームスクリプトを実行し、exitFrame を配る。
   // フレームが進んだときのほか、スクリプトがフレームを移すたびに、その場で行われる（実機で確認）。
   #framePhase() {
+    // 表示リストに載っていないクリップのスクリプトは、載っているものの後にする（実機の順序は、フレームの内容によって入れ替わる）。
+    const looseScripts = () => this.#looseClips().filter((clip) => clip.scriptPending);
     const { avm2 } = this;
     if (this.#phaseDepth >= 16) return; // ハンドラの中の移動がさらに移動を呼ぶ、という入れ子の歯止め
     if (this.#phaseDepth === 0) this.#phaseLeft = MAX_CHAIN;
@@ -1441,7 +1448,7 @@ export class Movie {
     try {
       this.constructPending(this.stage);
       avm2.display.broadcast('frameConstructed');
-      while (this.clips.some((clip) => clip.scriptPending)) {
+      while (this.clips.some((clip) => clip.scriptPending) || looseScripts().length) {
         // 実行の順序は、このフレームで取り除かれたクリップが先で、あとは表示リストの順（親が先、子は下から上）。
         const pending = this.clips.filter((clip) => clip.scriptPending && clip.removed);
         const collect = (clip) => {
@@ -1449,6 +1456,7 @@ export class Movie {
           for (const child of clip.sortedChildren()) if (child instanceof MovieClip) collect(child);
         };
         collect(this.stage);
+        for (const clip of looseScripts()) if (!pending.includes(clip)) pending.push(clip);
         if (!pending.length) break; // 表示リストから辿れないクリップだけが残った
         for (const clip of pending) {
           if (!clip.scriptPending) continue;
@@ -1508,8 +1516,20 @@ export class Movie {
       if (this.unconstructed.delete(d)) this.avm2.display.construct(d);
     };
     walk(top);
+    if (top === this.stage) for (const clip of this.#looseClips()) walk(clip);
     // 呼ぶ前に取り除かれたものは、もう辿れない。
     if (top === this.stage) for (const clip of this.unconstructed) if (clip.removed) this.unconstructed.delete(clip);
+  }
+
+  // 表示リストに載っていないが、タイムラインの進むクリップ。新しいものから順に返す。
+  #looseClips() {
+    const clips = [];
+    for (const ref of this.loose) {
+      const clip = ref.deref();
+      if (clip) clips.push(clip);
+      else this.loose.delete(ref);
+    }
+    return clips.reverse();
   }
 
   // ABC を読み込む。壊れた ABC は警告を出して読み飛ばす。
@@ -2603,6 +2623,11 @@ export class MovieClip extends DisplayObject {
     if (!parent && !as3 && movie.avm2) this.name = 'root1'; // AS3 のルート（instanceN の番号は使わない）
     // AS3: 表示リストに載っていない（new で作っただけ、または載っていない親の中の）クリップは、載るまでタイムラインを進めない。
     if (as3 || (movie.avm2 && parent?.removed)) this.removed = true;
+    this.loose = false; // 載っていなくても、タイムラインが進むか（movie.loose に入っているか）
+    this.looseRef = null;
+    if (as3 || parent?.loose) this.setLoose(true);
+    // new で作ったクリップと、そのとき一緒にできた子は、次のフレームでは進まない（Loader の中身は進む。どちらも実機で確認）。
+    this.fresh = as3 ? !loadedInfo : parent?.fresh === true;
     this.listed = !this.removed; // movie.clips に入っているか
     if (this.listed) movie.clips.push(this);
     if (parent) movie.fire(this, 'load');
@@ -2674,7 +2699,7 @@ export class MovieClip extends DisplayObject {
     return true;
   }
 
-  /** 子 child を表示リストから外す。child と子孫は、また入れられるまでタイムラインが進まない。 */
+  /** 子 child を表示リストから外す。child と子孫のタイムラインは、外れたまま進む。 */
   detachChild(child) {
     if (this.children.get(child.depth) === child) this.#remove(child.depth, true);
   }
@@ -2686,9 +2711,20 @@ export class MovieClip extends DisplayObject {
     this.zorder.splice(index, 0, child);
   }
 
-  /** 表示リストに戻った自分と子孫を、タイムラインを進める対象に戻す。 */
+  /** AS3: 表示リストに載っていない自分と子孫のタイムラインを、進めるかどうか。中身の無いクリップは、進めるものが無い。 */
+  setLoose(on) {
+    if (on !== this.loose && !(on && this.character === this.movie.emptySprite)) {
+      this.loose = on;
+      if (on) this.movie.loose.add(this.looseRef ??= new WeakRef(this));
+      else this.movie.loose.delete(this.looseRef);
+    }
+    for (const child of this.children.values()) if (child instanceof MovieClip) child.setLoose(on);
+  }
+
+  /** 表示リストに戻った自分と子孫を、載っているものとして進める対象に戻す。 */
   revive() {
     this.removed = false;
+    if (this.loose) this.setLoose(false);
     if (!this.listed) {
       this.listed = true;
       this.movie.clips.push(this);
@@ -2947,6 +2983,7 @@ export class MovieClip extends DisplayObject {
 
   /** このクリップを 1 フレーム進める（子は Movie.advance が別に進める）。最終フレームの次は 1 フレーム目へ戻る。 */
   tick() {
+    if (this.fresh) { this.fresh = false; return; }
     this.waiting = this.frames.partial === true && this.#fillsSoundBuffer();
     if (this.waiting && !this.movie.isAS3) return; // AS1 / AS2 では、ためている間は、このクリップの enterFrame も届かない（子には届く）
     this.movie.fire(this, 'enterFrame');
@@ -3130,6 +3167,7 @@ export class MovieClip extends DisplayObject {
     const handler = child.clipActions?.some((a) => a.events & EVENT.unload)
       || child.scriptObject()?.get('onUnload') instanceof AVMFunction;
     child.#unload();
+    if (this.movie.avm2) child.setLoose(byScript); // スクリプトが外したものは進み続け、タイムラインが取り除いたものは止まる（実機で確認）
     if (handler) {
       child.unloadPending = true;
       (this.limbo ??= new Set()).add(child);

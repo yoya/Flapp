@@ -1,0 +1,23 @@
+constructor ctorOff=1 ctorOn=1
+script 1 ctorOff=1 ctorOn=1 script1Off=1 script1On=1
+exit 0 ctorOff=1 ctorOn=1 script1Off=1 script1On=1
+enterFrame 1 ctorOff=1 ctorOn=1 script1Off=1 script1On=1
+script 2 ctorOff=1 ctorOn=1 script1Off=1 script1On=1 placed=1 script2Off=1 script2On=1
+exit 1 ctorOff=1 ctorOn=1 script1Off=1 script1On=1 placed=1 script2Off=1 script2On=1
+enterFrame 2 ctorOff=2 ctorOn=2 script1Off=2 script1On=2 placed=2 script2Off=1 script2On=1
+exit 2 ctorOff=2 ctorOn=2 script1Off=2 script1On=2 placed=2 script2Off=1 script2On=1
+enterFrame 3 ctorOff=3 ctorOn=3 script1Off=3 script1On=3 placed=3 script2Off=2 script2On=2
+made ctorOff=3 ctorOn=3 script1Off=3 script1On=3 placed=3 script2Off=2 script2On=2 enterOff=1 enterOn=1
+exit 3 ctorOff=3 ctorOn=3 script1Off=3 script1On=3 placed=3 script2Off=2 script2On=2 enterOff=1 enterOn=1
+enterFrame 4 ctorOff=4 ctorOn=4 script1Off=4 script1On=4 placed=3 script2Off=3 script2On=3 enterOff=1 enterOn=1
+frameConstructed ctorOff=4 ctorOn=4 script1Off=4 script1On=4 placed=3 script2Off=3 script2On=3 enterOff=1 enterOn=1 constructedOff=1 constructedOn=1
+exit 4 ctorOff=4 ctorOn=4 script1Off=4 script1On=4 placed=3 script2Off=3 script2On=3 enterOff=1 enterOn=1 constructedOff=1 constructedOn=1
+enterFrame 5 ctorOff=5 ctorOn=5 script1Off=5 script1On=5 placed=3 script2Off=4 script2On=4 enterOff=2 enterOn=2 constructedOff=1 constructedOn=1
+exitFrame ctorOff=5 ctorOn=5 script1Off=5 script1On=5 placed=3 script2Off=4 script2On=4 enterOff=2 enterOn=2 constructedOff=1 constructedOn=1 exitOff=1 exitOn=1
+exit 5 ctorOff=5 ctorOn=5 script1Off=5 script1On=5 placed=3 script2Off=4 script2On=4 enterOff=2 enterOn=2 constructedOff=1 constructedOn=1 exitOff=1 exitOn=1
+enterFrame 6 ctorOff=6 ctorOn=6 script1Off=6 script1On=6 placed=3 script2Off=5 script2On=5 enterOff=3 enterOn=3 constructedOff=2 constructedOn=2 exitOff=1 exitOn=1
+exit 6 ctorOff=6 ctorOn=6 script1Off=6 script1On=6 placed=3 script2Off=5 script2On=5 enterOff=3 enterOn=3 constructedOff=2 constructedOn=2 exitOff=1 exitOn=1
+enterFrame 7 ctorOff=7 ctorOn=7 script1Off=7 script1On=7 placed=3 script2Off=6 script2On=6 enterOff=4 enterOn=4 constructedOff=3 constructedOn=3 exitOff=2 exitOn=2
+exit 7 ctorOff=7 ctorOn=7 script1Off=7 script1On=7 placed=3 script2Off=6 script2On=6 enterOff=4 enterOn=4 constructedOff=3 constructedOn=3 exitOff=2 exitOn=2
+enterFrame 8 ctorOff=8 ctorOn=8 script1Off=8 script1On=8 placed=3 script2Off=7 script2On=7 enterOff=5 enterOn=5 constructedOff=4 constructedOn=4 exitOff=3 exitOn=3
+exit 8 ctorOff=8 ctorOn=8 script1Off=8 script1On=8 placed=3 script2Off=7 script2On=7 enterOff=5 enterOn=5 constructedOff=4 constructedOn=4 exitOff=3 exitOn=3

@@ -411,7 +411,12 @@ export function installNet(vm, movie) {
         display.later(() => receive(self, id, '', data));
       },
       unload: (self) => unloadContent(self, true),
-      unloadAndStop: (self) => unloadContent(self, true),
+      // unload した中身は、参照されている間は再生が進み続ける。unloadAndStop は、子孫まで止める（どちらも実機で確認）。
+      unloadAndStop: (self) => {
+        const stop = (d) => { d.playing = d.isPlaying = false; for (const child of d.children?.values() ?? []) stop(child); };
+        if (self.content) stop(self.content.display);
+        unloadContent(self, true);
+      },
       close: (self) => { renew(self); },
     },
   });
