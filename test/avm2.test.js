@@ -6,15 +6,16 @@ import { test } from 'node:test';
 import { ASThrown } from '../src/avm2/object.js';
 import { Movie } from '../src/player/movie.js';
 
-async function run(name, frames, options = {}) {
+// done があれば、それが真になるまで、読み込みに時間を渡しながら進める（frames は上限）。
+async function run(name, frames, { done, ...options } = {}) {
   let time = 0;
   // NetStream が再生するファイルは、SWF からの相対パスで探して渡す。
   const media = (url) => { try { return readFileSync(new URL(url, new URL('fixtures/', import.meta.url))); } catch { return null; } };
   const movie = await Movie.load(readFileSync(new URL(`fixtures/${name}.swf`, import.meta.url)), { now: () => time, media, ...options });
-  for (let i = 0; i < frames; i++) {
+  for (let i = 0; i < frames && !done?.(movie); i++) {
     time += 1000 / movie.frameRate;
     movie.advance();
-    await new Promise((resolve) => setImmediate(resolve)); // 読み込んだ SWF の解析（非同期）を進める
+    await new Promise((resolve) => { if (done) setTimeout(resolve, 5); else setImmediate(resolve); }); // 読み込んだ SWF の解析（非同期）を進める
   }
   return movie;
 }
@@ -180,7 +181,7 @@ test('互いに gotoAndStop し合うフレームが終わらなければ、ス�
 test('Loader: 圧縮された SWF の bytesTotal は、展開後ではなくファイルそのものの大きさ', async () => {
   const network = { load: (r) => readFileSync(new URL(r.url, new URL('fixtures/', import.meta.url))) };
   const size = network.load({ url: 'as3-bytestotal.swf' }).length;
-  const movie = await run('as3x-loaderbytes', 6, { network });
+  const movie = await run('as3x-loaderbytes', 1000, { network, done: (m) => m.traces.length > 0 }); // zlib の展開は、別のスレッドで進む
   assert.equal(movie.traces[0], `loader progress ${size} ${size}`);
   assert.deepEqual(movie.warnings, []);
 });
