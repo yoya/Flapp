@@ -5,16 +5,20 @@
 <title>Flapp: SWF を埋め込む</title>
 <style>body { font: 14px/1.5 sans-serif; margin: 16px; } flapp-player { border: 1px solid #888; }</style>
 <h1>SWF を埋め込む</h1>
-<p>この文章の中に、SWF を直接置いています（<code>?swf=</code> で別の SWF、<code>&amp;trust</code> で信用する SWF として、<code>&amp;streaming</code> で届いた分から再生します）。</p>
+<p>この文章の中に、SWF を直接置いています（<code>?swf=</code> で別の SWF、<code>&amp;trust</code> で信用する SWF として、<code>&amp;streaming</code> で届いた分から再生し、<code>&amp;fullscreen</code> で SWF の全画面を許し、<code>&amp;fit=contain</code> / <code>cover</code> / <code>fill</code> で全画面での合わせ方を選びます）。</p>
 <flapp-player id="player"></flapp-player>
+<p><button id="full">全画面</button></p>
 <pre id="log"></pre>
 <script type="module">
   import './flapp.js';
   const q = new URLSearchParams(location.search);
   const el = document.getElementById('player');
   const log = document.getElementById('log');
+  document.getElementById('full').addEventListener('click', () => el.enterFullscreen());
   for (const type of ['trace', 'warning', 'error']) el.addEventListener(type, (e) => { log.textContent += `[${type}] ${e.detail}\n`; });
   if (q.has('trust') && q.get('trust') !== '0') el.setAttribute('trust', '');
   if (q.has('streaming')) el.setAttribute('streaming', '');
+  if (q.has('fit')) el.setAttribute('fullscreen-fit', q.get('fit'));
+  if (q.has('fullscreen')) el.setAttribute('allow-fullscreen', '');
   el.setAttribute('src', q.get('swf') ?? '../test/fixtures/text.swf');
 </script>

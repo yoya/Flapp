@@ -1,0 +1,48 @@
+start state=normal mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> noScale
+< noScale state=normal mode=noScale align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> showAll
+< showAll state=normal mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> bad mode
+  error 2008 ArgumentError
+< bad mode state=normal mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> align
+< align state=normal mode=showAll align=[TR] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> align none
+< align none state=normal mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> bad state
+  error 2008 ArgumentError
+< bad state state=normal mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> full
+  fullScreen true state=fullScreenInteractive mode=showAll align=[] stage=240x160 full=1728x1117 rect=null
+< full state=fullScreenInteractive mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=6.981249809265137, b=0, c=0, d=6.981249809265137, tx=26, ty=0)
+-- frame state=fullScreenInteractive mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=6.981249809265137, b=0, c=0, d=6.981249809265137, tx=26, ty=0)
+-- frame state=fullScreenInteractive mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=6.981249809265137, b=0, c=0, d=6.981249809265137, tx=26, ty=0)
+-- frame state=fullScreenInteractive mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=6.981249809265137, b=0, c=0, d=6.981249809265137, tx=26, ty=0)
+-- frame state=fullScreenInteractive mode=showAll align=[] stage=240x160 full=1728x1117 rect=null matrix=(a=6.981249809265137, b=0, c=0, d=6.981249809265137, tx=26, ty=0)
+> full noScale
+  resize false/false state=fullScreenInteractive mode=noScale align=[] stage=1728x1117 full=1728x1117 rect=null
+< full noScale state=fullScreenInteractive mode=noScale align=[] stage=1728x1117 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=744, ty=478.5)
+-- frame state=fullScreenInteractive mode=noScale align=[] stage=1728x1117 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=744, ty=478.5)
+> full TL
+< full TL state=fullScreenInteractive mode=noScale align=[TL] stage=1728x1117 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+-- frame state=fullScreenInteractive mode=noScale align=[TL] stage=1728x1117 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> full exactFit
+< full exactFit state=fullScreenInteractive mode=exactFit align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=7.200000286102295, b=0, c=0, d=6.981249809265137, tx=0, ty=0)
+> full noBorder
+< full noBorder state=fullScreenInteractive mode=noBorder align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=7.200000286102295, b=0, c=0, d=7.200000286102295, tx=0, ty=0)
+> full again
+  fullScreen true state=fullScreenInteractive mode=noBorder align=[TL] stage=240x160 full=1728x1117 rect=null
+< full again state=fullScreenInteractive mode=noBorder align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=7.200000286102295, b=0, c=0, d=7.200000286102295, tx=0, ty=0)
+> full noScale 2
+  resize false/false state=fullScreenInteractive mode=noScale align=[TL] stage=1728x1117 full=1728x1117 rect=null
+< full noScale 2 state=fullScreenInteractive mode=noScale align=[TL] stage=1728x1117 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+-- frame state=fullScreenInteractive mode=noScale align=[TL] stage=1728x1117 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+> normal
+  fullScreen false state=normal mode=noScale align=[TL] stage=1728x1117 full=1728x1117 rect=null
+  resize false/false state=normal mode=noScale align=[TL] stage=240x160 full=1728x1117 rect=null
+< normal state=normal mode=noScale align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+-- frame state=normal mode=noScale align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+-- frame state=normal mode=noScale align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+-- frame state=normal mode=noScale align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)
+-- frame state=normal mode=noScale align=[TL] stage=240x160 full=1728x1117 rect=null matrix=(a=1, b=0, c=0, d=1, tx=0, ty=0)

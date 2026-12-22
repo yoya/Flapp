@@ -1,0 +1,22 @@
+start state=normal mode=showAll align=[] stage=240x160
+noScale state=normal mode=noScale align=[] stage=240x160
+showAll state=normal mode=showAll align=[] stage=240x160
+  onFullScreen true state=fullScreen mode=showAll align=[] stage=240x160
+full state=fullScreen mode=showAll align=[] stage=240x160
+-- frame state=fullScreen mode=showAll align=[] stage=240x160
+-- frame state=fullScreen mode=showAll align=[] stage=240x160
+-- frame state=fullScreen mode=showAll align=[] stage=240x160
+-- frame state=fullScreen mode=showAll align=[] stage=240x160
+  onResize state=fullScreen mode=noScale align=[] stage=1728x1117
+full noScale state=fullScreen mode=noScale align=[] stage=1728x1117
+-- frame state=fullScreen mode=noScale align=[] stage=1728x1117
+full exactFit state=fullScreen mode=exactFit align=[] stage=240x160
+  onResize state=fullScreen mode=noScale align=[] stage=1728x1117
+full noScale state=fullScreen mode=noScale align=[] stage=1728x1117
+  onFullScreen false state=normal mode=noScale align=[] stage=1728x1117
+  onResize state=normal mode=noScale align=[] stage=240x160
+normal state=normal mode=noScale align=[] stage=240x160
+-- frame state=normal mode=noScale align=[] stage=240x160
+-- frame state=normal mode=noScale align=[] stage=240x160
+-- frame state=normal mode=noScale align=[] stage=240x160
+-- frame state=normal mode=noScale align=[] stage=240x160

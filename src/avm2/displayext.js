@@ -131,16 +131,21 @@ export function installDisplayExtras(vm, { movie, display, D, xform, setXform, g
 
   // --- Stage ---
   const ST = c.Stage;
-  const state = (display.stageState = { quality: 'HIGH', scaleMode: 'showAll', align: '' });
-  const stageW = () => (movie.frameSize.xmax - movie.frameSize.xmin) / 20;
-  const stageH = () => (movie.frameSize.ymax - movie.frameSize.ymin) / 20;
+  const state = (display.stageState = { quality: 'HIGH' });
+  const screen = () => movie.fullscreen?.screen() ?? movie.frameBox();
   // 品質は、大文字で返る（実機で確認）。知らない名前は無視される。
   accessor(ST, 'quality', () => state.quality, (_, v) => { nonNull(v, 'quality'); if (QUALITIES.includes(str(v).toLowerCase())) state.quality = str(v).toUpperCase(); });
-  accessor(ST, 'displayState', () => 'normal', () => {}); // 全画面にはしない
-  accessor(ST, 'fullScreenWidth', () => stageW());
-  accessor(ST, 'fullScreenHeight', () => stageH());
-  accessor(ST, 'fullScreenSourceRect', () => null, () => {});
-  accessor(ST, 'allowsFullScreen', () => true);
+  accessor(ST, 'displayState', () => movie.displayState, (_, v) => {
+    nonNull(v, 'displayState');
+    if (!['normal', 'fullScreen', 'fullScreenInteractive'].includes(str(v))) vm.throwError('ArgumentError', 2008, 'Parameter displayState must be one of the accepted values.');
+    if (!movie.requestDisplayState(str(v))) vm.throwError('SecurityError', 2152, 'Full screen mode is not allowed.');
+  });
+  accessor(ST, 'fullScreenWidth', () => screen().width);
+  accessor(ST, 'fullScreenHeight', () => screen().height);
+  accessor(ST, 'fullScreenSourceRect', () => { const r = movie.fullScreenRect; return r && vm.construct(c.Rectangle, [r.x, r.y, r.width, r.height]); }, (_, v) => {
+    movie.setFullScreenRect(v === null || v === undefined ? null : readRect(v, 'fullScreenSourceRect'));
+  });
+  accessor(ST, 'allowsFullScreen', () => movie.fullscreen?.allowed() ?? true);
   accessor(ST, 'allowsFullScreenInteractive', () => false);
   accessor(ST, 'stageFocusRect', () => state.stageFocusRect ?? true, (_, v) => { state.stageFocusRect = bool(v); });
   accessor(ST, 'wmodeGPU', () => false);
@@ -150,12 +155,12 @@ export function installDisplayExtras(vm, { movie, display, D, xform, setXform, g
     const n = vm.toUint32(v);
     movie.backgroundColor = { r: (n >> 16) & 0xff, g: (n >> 8) & 0xff, b: n & 0xff, a: 255 };
   });
-  accessor(ST, 'scaleMode', () => state.scaleMode, (_, v) => {
+  accessor(ST, 'scaleMode', () => movie.scaleMode, (_, v) => {
     nonNull(v, 'scaleMode');
     if (!SCALE_MODES.includes(str(v))) vm.throwError('ArgumentError', 2008, 'Parameter scaleMode must be one of the accepted values.');
-    state.scaleMode = str(v);
+    movie.setScaleMode(str(v));
   });
-  accessor(ST, 'align', () => state.align, (_, v) => { state.align = v === null || v === undefined ? '' : str(v); });
+  accessor(ST, 'align', () => movie.align, (_, v) => { const s = v === null || v === undefined ? '' : str(v).toUpperCase(); movie.align = [...'TBLR'].filter((k) => s.includes(k)).join(''); });
   accessor(ST, 'frameRate', () => movie.frameRate, (_, v) => { const n = num(v); if (n > 0) movie.frameRate = Math.min(n, 1000); });
   accessor(ST, 'focus', () => (movie.focus ? display.wrap(movie.focus) : null), (_, v) => { movie.setFocus(v instanceof ASObject && v.klass?.isSubclassOf(c.InteractiveObject) ? v.display : null); });
   method(ST, 'invalidate', () => {});

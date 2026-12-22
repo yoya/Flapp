@@ -173,13 +173,14 @@ export class CanvasRenderer {
   /**
    * 現在の表示リストを描く。
    * @param {import('../player/movie.js').Movie} movie
-   * @param {number} [scale] ステージ 1px あたりのデバイスピクセル数
+   * @param {number} [scale] 表示領域（movie.viewport。無ければステージ）の 1px あたりのデバイスピクセル数
    */
   render(movie, scale = 1) {
     const { ctx, canvas } = this;
     const { xmin, xmax, ymin, ymax } = movie.frameSize;
-    const width = Math.round(((xmax - xmin) / 20) * scale);
-    const height = Math.round(((ymax - ymin) / 20) * scale);
+    const area = movie.viewport ?? { width: (xmax - xmin) / 20, height: (ymax - ymin) / 20 };
+    const width = Math.round(area.width * scale);
+    const height = Math.round(area.height * scale);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -192,8 +193,10 @@ export class CanvasRenderer {
     ctx.fillRect(0, 0, width, height);
 
     this.movie = movie;
-    this.scale = scale;
-    const twipsToPixels = { a: scale / 20, b: 0, c: 0, d: scale / 20, tx: (-xmin * scale) / 20, ty: (-ymin * scale) / 20 };
+    const view = movie.view(); // 表示領域の中での、ステージの置き方
+    const sx = view.a * scale, sy = view.d * scale;
+    this.scale = sx === sy ? sx : Math.sqrt(sx * sy); // フィルタの大きさなどは、ステージと一緒に拡大する
+    const twipsToPixels = { a: sx / 20, b: 0, c: 0, d: sy / 20, tx: view.tx * scale - (xmin * sx) / 20, ty: view.ty * scale - (ymin * sy) / 20 };
     this.base = twipsToPixels;
     this.w3 = null; // 3D の部分木を描いている間の、親のワールドの 3D の行列（px）
     // ルートにもスクリプトが位置や色変換を設定できる（_root._x など）。

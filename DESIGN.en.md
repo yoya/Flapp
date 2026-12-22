@@ -80,6 +80,36 @@ A trusted SWF, including one played with "trust this SWF" turned on (`?trust`) o
 - URLs other than http / https (such as `javascript:`) are not opened.
 - Loads from another server work only when that server allows them with CORS. The default is not to trust (without `trust`, or with `trust=0`).
 
+## Full screen
+
+There are two ways to enter full screen.
+
+- **From the page**: `element.enterFullscreen()`, or the browser's `element.requestFullscreen()`. No attribute is needed.
+- **From the SWF**: `stage.displayState` in AS3, `Stage.displayState` in AS2, and `fscommand("fullscreen", "true")`. These work only with
+  `allow-fullscreen`, within one second after the player is clicked or a key is pressed. When not allowed, AS3 throws SecurityError #2152 and
+  nothing happens in the others.
+
+Either way, the SWF is told in the same manner. As in the real player, `fullScreen` (`onFullScreen` in AS2) arrives first, and then, if `scaleMode` is
+`noScale`, `resize` (`onResize`). `stageWidth` / `Stage.width` become the size of the display area only with `noScale`; otherwise they stay the size of
+the stage. The placement of the stage follows `scaleMode`, `align`, and `fullScreenSourceRect`, and what lies outside the stage shows in the remaining
+area. It is computed in one place, [src/player/view.js](src/player/view.js), and used for both drawing and the mouse position.
+
+- When the SWF enters with `fullScreen`, character keys and text input are not accepted (arrows, space, Tab, Enter, and so on still arrive), so that
+  a fake screen cannot collect passwords. `allow-fullscreen="interactive"` also allows `fullScreenInteractive`, in which characters work. There is no
+  limit when the page enters full screen.
+- It takes a moment for the browser to go full screen. Scripts are told the size of the screen at once, and `resize` is sent again if the final size
+  differs. If the browser refuses, or nothing happens for three seconds, a `warning` is sent and the state goes back.
+- In browsers without full screen for elements (such as Safari on iPhone), the player fills the page's viewport instead. The × at the top right or Esc
+  goes back.
+- With `fullscreen-fit`, the page and the user choose the fit instead of the SWF: `contain` shows all of the stage (`showAll`), `cover` leaves no margins
+  and crops the rest (`noBorder`), and `fill` stretches it, ignoring the ratio (`exactFit`). The stage is always centered. This takes priority over the
+  SWF's `scaleMode`, `align`, and `fullScreenSourceRect`, only during full screen. `stageWidth` and so on then return the original stage size even with
+  `noScale`, so it may be better left out for SWFs that lay themselves out. The button at the top right switches between the three, and hides after
+  three seconds without input. Changing the attribute from a script also takes effect at once.
+- On screens with more pixels than 4K (3840×2160), the picture is drawn less finely and enlarged.
+
+In code, use the `fullscreen` option of `Movie.load` with `movie.setFullscreen()`, `movie.setViewport()`, `movie.setFullscreenFit()`, and `movie.toStage()`.
+
 ## Size, input, and sound
 
 The size is the SWF's stage size (it can be changed with CSS). Mouse movement and buttons are passed on; keys are passed on only while the element has been clicked and is selected.

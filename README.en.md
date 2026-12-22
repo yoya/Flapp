@@ -41,16 +41,19 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
 | `streaming` | Play from the part that has arrived, without waiting for the whole file ([details](DESIGN.en.md#playing-as-the-data-arrives-streaming)) |
 | `trust` | Play it as a trusted SWF, allowing network access and page navigation (do not add this for SWFs you do not trust) |
 | `allow-networking`, `allow-origins`, `credentials`, `allow-navigation` | Narrow the network access allowed by `trust` ([details](DESIGN.en.md#network-access-and-storage-of-a-trusted-swf)) |
+| `allow-fullscreen` | Let the SWF's scripts go full screen right after a user action ([details](DESIGN.en.md#full-screen)) |
+| `fullscreen-fit` | How to fit the picture in full screen when the aspect ratios differ: `contain` (show all of it), `cover` (no margins, cropping the rest), or `fill` (stretch, ignoring the ratio). It also adds a button for switching in full screen |
 | `encoding` | The character encoding for SWF 5 and earlier (by default it is chosen from the browser's language) |
 | `match-player` | Do not show what the real player does not show |
 | `flash-lite` | Run FSCommand2 as Flash Lite does ([details](DESIGN.en.md#fscommand2-of-flash-lite)) |
 
 - The size is the SWF's stage size (it can be changed with CSS). Sound plays after the page is first clicked or a key is pressed.
-- Events: `trace` (`event.detail` holds the string from `trace()`; when not trusted, also the URL the script requested), `warning`, `error`, and `loaded` (when playback starts).
+- Events: `trace` (`event.detail` holds the string from `trace()`; when not trusted, also the URL the script requested), `warning`, `error`, `loaded` (when playback starts), and `fullscreen` (when full screen is entered or left).
   `element.movie` is the `Movie` being played. `element.load(bytes, { label })` loads from bytes. `element.stop()` stops it.
+- To go full screen from the page, such as from a button, use `element.enterFullscreen()` and `element.exitFullscreen()` (no attribute is needed).
 - From a script, you can also place one with `import { embed } from './web/flapp.js'; embed(document.body, 'movie.swf', { trust: false, streaming: true })`.
 
-A working example is [web/embed-demo.html](web/embed-demo.html) (use `?swf=` for another SWF, `&trust` to play it as a trusted SWF, and `&streaming` to play it as it arrives).
+A working example is [web/embed-demo.html](web/embed-demo.html) (use `?swf=` for another SWF, `&trust` to play it as a trusted SWF, `&streaming` to play it as it arrives, `&fullscreen` to let the SWF go full screen, and `&fit=cover` and so on to choose the fit).
 
 ## Playing in the browser
 

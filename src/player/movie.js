@@ -1,5 +1,6 @@
 // 辞書（キャラクタ定義）、表示リスト、タイムラインの進行、スクリプトの実行順（仕様 3・5・13 章）。
 // 描画や DOM には依存しない。
+import { placeStage } from './view.js';
 import { AVM1, PLAYER_VERSION } from '../avm1/interp.js';
 import { AVM2 } from '../avm2/vm.js';
 import { installFlash } from '../avm2/flash.js';
@@ -221,6 +222,10 @@ export class Movie {
    *             ビットマップ）だけに使う。省略すると、それらの画素は透明（読み込んだ画像）か白（クラスのビットマップ）になる
    *   rasterize: (movie, 表示オブジェクト, 行列, 幅, 高さ) => RGBA   表示オブジェクトを画像に描く処理（AS3 の BitmapData.draw 用。
    *             ブラウザでは CanvasRenderer の rasterizer()）。省略すると、表示オブジェクトの draw は警告を残して何もしない
+   *   fullscreen: スクリプトによる全画面の出入り。省略すると、スクリプトが頼んでも何も起きない（許されていることにはなる）。
+   *             allowed: () => 許しているか、screen: () => { width, height }（画面の大きさ）、exit: () => void、
+   *             enter: (interactive) => { width, height, ratio } | null   全画面に入り始めて、その大きさ (px) を返す。断るなら null。
+   *             実際の大きさが決まったときと、利用者が抜けたときは、ホストが setFullscreen を呼ぶ
    *   language: System.capabilities.language の値（'ja' など。既定は 'en'）
    *   encoding: SWF 5 以前の文字列の文字コード（'shift_jis' など、TextDecoder が受け付ける名前）。省略すると 'windows-1252'。
    *             SWF 6 以降は常に UTF-8 なので使わない。SWF 5 以前では、クリップの名前などはバイト列のままの文字列になる
@@ -467,7 +472,7 @@ export class Movie {
   #instanceNames = 0;
 
   /** 直接は使わず Movie.load() を使う（ビットマップの展開が非同期のため）。 */
-  constructor(swf, { maxInstances = 100000, maxBitmapPixels = 1 << 26, trace, now, random, avm = {}, encoding = 'windows-1252', onRequest, language = 'en', audio, rasterize, media, video, matchPlayer = false, network, storage, decodeImage, fscommand2, vp6 } = {}) {
+  constructor(swf, { maxInstances = 100000, maxBitmapPixels = 1 << 26, trace, now, random, avm = {}, encoding = 'windows-1252', onRequest, language = 'en', audio, rasterize, fullscreen, media, video, matchPlayer = false, network, storage, decodeImage, fscommand2, vp6 } = {}) {
     this.media = media ?? null;
     this.decodeImage = decodeImage ?? null;
     this.network = network ?? null;
@@ -487,6 +492,14 @@ export class Movie {
       fileLength: swf.fileLength, fileSize: swf.fileSize, loadedLength: swf.decoded ?? swf.fileLength, loadedSize: swf.received ?? swf.fileSize, loading: swf.partial === true,
     });
     this.frameSize = swf.frameSize; // twips
+    // 表示領域 { width, height, ratio }（px）。null なら、ステージと同じ大きさ。ステージの置き方は view() が決める。
+    this.viewport = null;
+    this.scaleMode = 'showAll';
+    this.align = ''; // T B L R のうち、含むもの
+    this.fullscreen = fullscreen ?? null;
+    this.displayState = 'normal'; // 'fullScreen' / 'fullScreenInteractive'
+    this.fullscreenFit = null; // 全画面での合わせ方をホストが決めるとき、'showAll' / 'noBorder' / 'exactFit'。null なら、スクリプトの scaleMode に従う
+    this.fullScreenRect = null; // 全画面のときに、画面いっぱいに映すステージの範囲（px）
     this.frameRate = swf.frameRate;
     this.warnings = [...swf.warnings];
     this.backgroundColor = null; // SetBackgroundColor が無ければ null
@@ -520,6 +533,7 @@ export class Movie {
     this.request = (req) => {
       const shown = this.legacy ? { ...req, url: this.legacy.decode(req.url), target: this.legacy.decode(req.target) } : req;
       if (this.requests.length < MAX_TRACES) this.requests.push(shown);
+      if (/^fscommand:fullscreen$/i.test(shown.url)) this.#fullscreenCommand = /^(true|1)$/i.test(shown.target);
       onRequest?.(shown);
     };
     this.symbolClasses = new Map(); // キャラクタ ID → 結び付けられた AS3 のクラス名 (SymbolClass)
@@ -535,7 +549,8 @@ export class Movie {
       version: swf.version,
       trace: traceOut,
       legacy: this.legacy,
-      stage: { width: (swf.frameSize.xmax - swf.frameSize.xmin) / 20, height: (swf.frameSize.ymax - swf.frameSize.ymin) / 20 },
+      stage: this.stageSize(),
+      screen: this,
       language,
       request: this.request,
       navigate: (req) => this.navigate(req),
@@ -761,6 +776,11 @@ export class Movie {
    */
   advance() {
     this.#commitArrived();
+    if (this.#fullscreenCommand !== null) { // fscommand("fullscreen") は、次のフレームの enterFrame より前に効く（実機で確認）
+      const on = this.#fullscreenCommand;
+      this.#fullscreenCommand = null;
+      if (on !== (this.displayState !== 'normal')) this.#guard(() => this.requestDisplayState(on ? 'fullScreen' : 'normal'));
+    }
     const due = this.avm?.pending.splice(0) ?? []; // 前のフレームまでに予約された処理（読み込み失敗の通知など）
     this.#guard(() => this.avm?.runTimers());
     const as3 = this.avm2?.display;
@@ -795,6 +815,103 @@ export class Movie {
     if (this.focus instanceof TextField) this.focus.tickCaret();
     this.#updateButtons(); // マウスが動かなくても、ボタンの方が現れたり消えたりする
   }
+
+  // --- 表示領域と全画面 ---
+
+  /** ステージの大きさ（px。SWF のヘッダ）。 */
+  frameBox() {
+    const { xmin, xmax, ymin, ymax } = this.frameSize;
+    return { width: (xmax - xmin) / 20, height: (ymax - ymin) / 20 };
+  }
+
+  /** スクリプトから見えるステージの大きさ（px）。noScale のときだけ、表示領域の大きさになる（実機で確認）。ホストが合わせ方を決めていれば、元の大きさのまま。 */
+  stageSize() {
+    if (!this.viewport || this.scaleMode !== 'noScale' || this.#fit()) return this.frameBox();
+    const { width, height } = this.#fullScreenRegion() ?? this.viewport;
+    return { width, height };
+  }
+
+  #fit() { return this.displayState === 'normal' ? null : this.fullscreenFit; }
+
+  #fullScreenRegion() {
+    const r = this.fullScreenRect;
+    return this.displayState !== 'normal' && r && r.width > 0 && r.height > 0 ? r : null;
+  }
+
+  /** ステージの座標 (px) から表示領域の座標 (px) への変換 { a, d, tx, ty }。描画、マウス、concatenatedMatrix が使う。 */
+  view() {
+    return placeStage(this.frameBox(), this.viewport, { scaleMode: this.scaleMode, align: this.align, region: this.#fullScreenRegion(), fit: this.#fit() });
+  }
+
+  /** 表示領域の中の位置 (px) を、ステージの座標（twips。mouseMove などに渡す）にする。 */
+  toStage(x, y) {
+    const { a, d, tx, ty } = this.view();
+    return { x: Math.round(((x - tx) / a) * 20), y: Math.round(((y - ty) / d) * 20) };
+  }
+
+  // change で置き方を変え、noScale で大きさが変わっていれば、resize を届ける。
+  #relayout(change) {
+    const before = this.stageSize();
+    change();
+    const after = this.stageSize();
+    if (this.scaleMode !== 'noScale' || (before.width === after.width && before.height === after.height)) return;
+    this.avm2?.display.resized();
+    this.avm?.broadcast('Stage', 'onResize');
+  }
+
+  setScaleMode(mode) { this.#relayout(() => { this.scaleMode = mode; }); }
+
+  setFullScreenRect(rect) { this.#relayout(() => { this.fullScreenRect = rect; }); }
+
+  /** ホストが、全画面での合わせ方を決める: 'showAll'（内接）/ 'noBorder'（外接）/ 'exactFit'（比率を無視）/ null（スクリプトの scaleMode に従う）。 */
+  setFullscreenFit(fit) {
+    this.#guard(() => this.#relayout(() => { this.fullscreenFit = fit; }));
+    this.runActions();
+  }
+
+  /** ホストが、表示領域の大きさ { width, height, ratio }（px。null ならステージと同じ）を伝える。 */
+  setViewport(viewport) {
+    this.#guard(() => this.#relayout(() => { this.viewport = viewport; }));
+    this.runActions();
+  }
+
+  /** ホストが、全画面に入った（viewport はその大きさ）か、出たことを伝える。利用者が Esc で出たときや、ブラウザに断られたときも呼ぶ。 */
+  setFullscreen(on, viewport = null) {
+    if (on && this.displayState !== 'normal') { this.setViewport(viewport); return; }
+    if (on === (this.displayState !== 'normal')) return;
+    this.#keysLimited = false; // ページの側から入った全画面では、キーを制限しない
+    this.#guard(() => this.#display(on ? 'fullScreen' : 'normal', viewport));
+    this.runActions();
+  }
+
+  /** スクリプトが全画面に出入りする。許されなければ false。ホストが fullscreen を渡していなければ、何も起きない。 */
+  requestDisplayState(state) {
+    if (!this.fullscreen) return true;
+    if (state === 'normal') {
+      this.fullscreen.exit();
+      this.#keysLimited = false;
+      this.#display(state, null);
+      return true;
+    }
+    const viewport = this.fullscreen.enter(state === 'fullScreenInteractive');
+    if (!viewport) return false;
+    this.#keysLimited = state === 'fullScreen';
+    this.#display(state, viewport);
+    return true;
+  }
+
+  // 実機の順序: 状態が変わる → fullScreen のイベント（大きさはまだ前のまま）→ 大きさが変わる → resize。すべて、代入の中で起きる。
+  #display(state, viewport) {
+    this.displayState = state;
+    const on = state !== 'normal';
+    this.avm2?.display.fullscreenChanged(on, state === 'fullScreenInteractive');
+    this.avm?.broadcast('Stage', 'onFullScreen', [on]);
+    if (this.displayState === state) this.#relayout(() => { this.viewport = viewport; }); // ハンドラの中で、また変わっていなければ
+  }
+
+  #fullscreenCommand = null; // fscommand("fullscreen") の、まだ効いていない指定
+  // スクリプトが 'fullScreen' で入ったときは、文字のキーと文字の入力を受け付けない（偽の画面に、パスワードなどを打たせないため）。
+  #keysLimited = false;
 
   // --- 入力 ---
 
@@ -946,7 +1063,7 @@ export class Movie {
 
   /** 打ち込まれた文字（IME で確定した文字列も）を、フォーカスのある入力フィールドへ入れる。キーが押されたことは、keyDown で別に伝える。 */
   textInput(text) {
-    if (!(this.focus instanceof TextField)) return;
+    if (this.#keysLimited || !(this.focus instanceof TextField)) return;
     this.compose('');
     this.focus.typeText(String(text));
     this.runActions();
@@ -955,7 +1072,7 @@ export class Movie {
   /** IME で変換中の文字列を伝える（空にすると消える）。確定した文字列は textInput で渡す。 */
   compose(text) {
     const field = this.focus;
-    if (!(field instanceof TextField) || field.type !== 'input') return;
+    if (this.#keysLimited || !(field instanceof TextField) || field.type !== 'input') return;
     const next = text === '' || text === null || text === undefined ? null : String(text);
     if (next === field.composition) return;
     field.setComposition(next);
@@ -1029,6 +1146,7 @@ export class Movie {
    * @param {number} [ascii] 文字コード（Key.getAscii() の値）。省略すると、英字は小文字、数字と空白はそのままの文字とみなす
    */
   keyDown(code, ascii = code >= 65 && code <= 90 ? code + 32 : (code >= 48 && code <= 57) || code === 32 ? code : 0, { shift = false, ctrl = false, alt = false } = {}) {
+    if (this.#keysLimited && ((code >= 48 && code <= 111) || code >= 186)) return; // 矢印、空白、Tab、Enter、F1〜F12 などは届く
     this.avm?.keyEvent(code, ascii, true);
     this.#broadcast('keyDown', 'Key', 'onKeyDown');
     // ボタンの keyPress。同じキーに反応するボタンがいくつあっても、実行されるのは表示順でいちばん下（奥）の 1 つだけ（実機で確認）。
@@ -2621,7 +2739,7 @@ export class MovieClip extends DisplayObject {
     this.limbo = null; // unload 待ちの子（名前での参照だけは続く）
     if ((parent || as3) && !this.name) this.name = movie.nextInstanceName(); // ルートの名前は空
     if (!parent && !as3 && movie.avm2) this.name = 'root1'; // AS3 のルート（instanceN の番号は使わない）
-    // AS3: 表示リストに載っていない（new で作っただけ、または載っていない親の中の）クリップは、載るまでタイムラインを進めない。
+    // AS3: new で作ったクリップと、載っていない親の中のクリップは、まだ表示リストに載っていない。
     if (as3 || (movie.avm2 && parent?.removed)) this.removed = true;
     this.loose = false; // 載っていなくても、タイムラインが進むか（movie.loose に入っているか）
     this.looseRef = null;

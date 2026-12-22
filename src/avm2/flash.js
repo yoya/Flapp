@@ -192,6 +192,9 @@ export function installFlash(vm, movie, types) {
     for (const obj of [...display.frameListeners]) if (obj.listeners?.get(type)?.length) send(obj, c.Event, [type]);
   };
 
+  display.resized = () => send(display.stage, c.Event, ['resize']);
+  display.fullscreenChanged = (on, interactive) => send(display.stage, c.FullScreenEvent, ['fullScreen', false, false, on, interactive]);
+
   // --- マウスとキー ---
   let over = null; // マウスが乗っているオブジェクト（ステージの外にあれば null）
   let pressed = null; // ボタンを押したときに乗っていたオブジェクト
@@ -385,7 +388,7 @@ export function installFlash(vm, movie, types) {
     d.setMatrix({ a: mul(t.xscale, Math.cos(rx)), b: mul(t.xscale, Math.sin(rx)), c: mul(-t.yscale, Math.sin(ry)), d: mul(t.yscale, Math.cos(ry)), tx: d.matrix.tx, ty: d.matrix.ty });
   };
   const size = (d, axis) => { const b = d.boundsInParent?.(); return b ? (axis === 'x' ? b.xmax - b.xmin : b.ymax - b.ymin) / 20 : 0; };
-  const geom = installGeom(vm, onStage);
+  const geom = installGeom(vm, movie, onStage);
   c.DisplayObject = vm.defineClass({
     name: 'flash.display::DisplayObject', base: c.EventDispatcher, allocate,
     methods: geom.methods, // localToGlobal、getBounds、hitTestPoint など
@@ -966,7 +969,7 @@ export function installFlash(vm, movie, types) {
   c.Stage = vm.defineClass({
     name: 'flash.display::Stage', base: c.DisplayObjectContainer,
     getters: {
-      stageWidth: () => (movie.frameSize.xmax - movie.frameSize.xmin) / 20, stageHeight: () => (movie.frameSize.ymax - movie.frameSize.ymin) / 20,
+      stageWidth: () => movie.stageSize().width, stageHeight: () => movie.stageSize().height,
       frameRate: () => movie.frameRate, parent: () => null, stage: (self) => self, root: (self) => self, name: () => null, loaderInfo: () => display.loaderInfo(true),
       mouseX: () => movie.mouse.x / 20, mouseY: () => movie.mouse.y / 20, x: () => 0, y: () => 0,
       scaleMode: (self) => self.scaleMode ?? 'showAll', align: (self) => self.align ?? '', focus: () => null,

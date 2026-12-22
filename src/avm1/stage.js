@@ -66,21 +66,24 @@ export function installStage(vm, env = vm.environment) {
 
   // --- Stage ---
   const stage = g.get('Stage'); // addListener / removeListener は globals.js が定義済み
-  let scaleMode = 'showAll';
-  let align = '';
+  const screen = env.screen ?? { scaleMode: 'showAll', align: '', displayState: 'normal', stageSize: () => env, setScaleMode(m) { this.scaleMode = m; }, requestDisplayState() {} }; // Movie
   let showMenu = true;
   const MODES = ['showAll', 'noScale', 'exactFit', 'noBorder'];
-  const constant = (value) => vm.native(() => value);
-  stage.defineAccessor('width', constant(env.width), null, HIDDEN);
-  stage.defineAccessor('height', constant(env.height), null, HIDDEN);
+  stage.defineAccessor('width', vm.native(() => screen.stageSize().width), null, HIDDEN);
+  stage.defineAccessor('height', vm.native(() => screen.stageSize().height), null, HIDDEN);
   // 大文字小文字を区別せず、知らない値は showAll になる
-  stage.defineAccessor('scaleMode', vm.native(() => scaleMode), vm.native((_, __, [v]) => {
-    scaleMode = MODES.find((m) => m.toLowerCase() === toStr(vm, v).toLowerCase()) ?? 'showAll';
+  stage.defineAccessor('scaleMode', vm.native(() => screen.scaleMode), vm.native((_, __, [v]) => {
+    screen.setScaleMode(MODES.find((m) => m.toLowerCase() === toStr(vm, v).toLowerCase()) ?? 'showAll');
   }), HIDDEN);
   // L T R B のうち含まれる文字を、この順に並べたものになる
-  stage.defineAccessor('align', vm.native(() => align), vm.native((_, __, [v]) => {
+  stage.defineAccessor('align', vm.native(() => screen.align), vm.native((_, __, [v]) => {
     const s = toStr(vm, v).toUpperCase();
-    align = [...'LTRB'].filter((c) => s.includes(c)).join('');
+    screen.align = [...'LTRB'].filter((c) => s.includes(c)).join('');
+  }), HIDDEN);
+  // 許されていなければ、何も起きない
+  stage.defineAccessor('displayState', vm.native(() => screen.displayState), vm.native((_, __, [v]) => {
+    const state = ['normal', 'fullScreen'].find((s) => s.toLowerCase() === toStr(vm, v).toLowerCase());
+    if (state) screen.requestDisplayState(state);
   }), HIDDEN);
   stage.defineAccessor('showMenu', vm.native(() => showMenu), vm.native((_, __, [v]) => { showMenu = toBool(vm, v); }), HIDDEN);
 

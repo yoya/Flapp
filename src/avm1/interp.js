@@ -72,7 +72,7 @@ export class AVM1 {
    *   load: (要求, done, { sync }) => void   読み込みを、ホストに任せるための関数。done(バイト列 | null) を、後のフレームの処理の中で
    *            呼ぶ（sync なら、ホストがその場で返したときはその場で呼ぶ）。既定は、読めなかった扱い（null）
    */
-  constructor({ version = 8, trace = () => {}, now = () => 0, random = Math.random, maxSteps = 2e7, maxAllocations = 4e6, maxDepth = 256, legacy = null, request = () => {}, navigate = () => {}, load = null, storage = null, stage = { width: 550, height: 400 }, language = 'en', focus = null, fscommand2 = null } = {}) {
+  constructor({ version = 8, trace = () => {}, now = () => 0, random = Math.random, maxSteps = 2e7, maxAllocations = 4e6, maxDepth = 256, legacy = null, request = () => {}, navigate = () => {}, load = null, storage = null, stage = { width: 550, height: 400 }, screen = null, language = 'en', focus = null, fscommand2 = null } = {}) {
     this.request = request;
     this.fscommand2 = fscommand2; // Flash Lite の FSCommand2 を処理する関数（無ければ、命令を読み飛ばす）
     this.focus = focus ?? { get: () => null, set: () => {} }; // キーボードのフォーカス: { get() → 表示オブジェクト | null, set(表示オブジェクト | null) }（Selection 用）
@@ -82,7 +82,7 @@ export class AVM1 {
     this.listeners = { Mouse: [], Key: [], Stage: [], Selection: [] }; // addListener で登録されたオブジェクト
     this.currentTarget = null;
     this.pending = []; // later() で予約した処理（読み込み失敗の通知など）。プレイヤーが次のフレームの後で実行する
-    this.environment = { width: stage.width, height: stage.height, language };
+    this.environment = { width: stage.width, height: stage.height, language, screen };
     this.key = { code: 0, ascii: 0, down: new Set() }; // 最後に押されたキーと、押されているキー
     this.mouseVisible = true; // Mouse.hide() / Mouse.show()
     this.version = version;
@@ -225,10 +225,10 @@ export class AVM1 {
   }
 
   /** Mouse / Key のリスナーの method を、登録順に呼ぶ。 */
-  broadcast(name, method) {
+  broadcast(name, method, args = []) {
     for (const listener of this.listeners[name].slice()) {
       const fn = listener.get(method);
-      if (fn instanceof AVMFunction) this.invoke(fn, listener, []);
+      if (fn instanceof AVMFunction) this.invoke(fn, listener, args);
     }
   }
 

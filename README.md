@@ -41,16 +41,19 @@ ES モジュールを読むので、ファイルではなく http で配信し�
 | `streaming` | 全部届くのを待たずに、届いた分から再生する（[詳細](DESIGN.md#届いた分からの再生streaming)） |
 | `trust` | 信用する SWF として、通信とページの移動を許す（信用できない SWF には付けないでください） |
 | `allow-networking`、`allow-origins`、`credentials`、`allow-navigation` | `trust` を付けたときの通信を絞る（[詳細](DESIGN.md#信用する-swf-の通信と保存)） |
+| `allow-fullscreen` | SWF のスクリプトが、利用者の操作の直後に全画面にするのを許す（[詳細](DESIGN.md#全画面)） |
+| `fullscreen-fit` | 全画面で縦横の比が合わないときの合わせ方。`contain`（全体を収める）、`cover`（余白なしで、はみ出しは切る）、`fill`（比を無視して引き伸ばす）。付けると、全画面の中に切り替えのボタンも出る |
 | `encoding` | SWF 5 以前の文字コード（省略するとブラウザの言語から決める） |
 | `match-player` | 実機が映さないものを映さない |
 | `flash-lite` | FSCommand2 を Flash Lite として実行する（[詳細](DESIGN.md#flash-lite-の-fscommand2)） |
 
 - 大きさは SWF のステージの大きさです（CSS で変えられます）。音は、ページを最初にクリックするかキーを押した後から鳴ります。
-- イベント: `trace`（`event.detail` に `trace()` の文字列、信用しないときは、スクリプトが要求した URL も）、`warning`、`error`、`loaded`（再生を始めたとき）。
+- イベント: `trace`（`event.detail` に `trace()` の文字列、信用しないときは、スクリプトが要求した URL も）、`warning`、`error`、`loaded`（再生を始めたとき）、`fullscreen`（全画面に出入りしたとき）。
   `element.movie` が再生中の `Movie` です。`element.load(bytes, { label })` でバイト列から読めます。`element.stop()` で止めます。
+- ページのボタンなどから全画面にするには、`element.enterFullscreen()` と `element.exitFullscreen()` を使います（属性は要りません）。
 - スクリプトからは、`import { embed } from './web/flapp.js'; embed(document.body, 'movie.swf', { trust: false, streaming: true })` でも置けます。
 
-動く例は [web/embed-demo.html](web/embed-demo.html) です（`?swf=` で別の SWF、`&trust` で信用する SWF として、`&streaming` で届いた分から再生します）。
+動く例は [web/embed-demo.html](web/embed-demo.html) です（`?swf=` で別の SWF、`&trust` で信用する SWF として、`&streaming` で届いた分から再生し、`&fullscreen` で SWF の全画面を許し、`&fit=cover` などで合わせ方を選びます）。
 
 ## ブラウザで再生する
 

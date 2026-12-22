@@ -12,9 +12,12 @@
 //       allow-networking / allow-origins / credentials / allow-navigation（信用するときの通信の決まり。trustedHttp の policy）、
 //       encoding（SWF 5 以前の文字コード。既定はブラウザの言語から）、match-player（実機と同じに映さないものを映さない）、
 //       streaming（付けると、src の SWF を、全部届くのを待たずに、届いた分から再生する）、
+//       allow-fullscreen（付けると、SWF のスクリプトが、利用者の操作の直後に全画面にできる。値を interactive にすると、文字のキーも使える全画面も許す）、
+//       fullscreen-fit（全画面で、縦横の比が合わないときの合わせ方。contain: 全体を収める、cover: 余白なしで、はみ出しは切る、fill: 比を無視して引き伸ばす。
+//       付けると、全画面の中に切り替えのボタンも出る。付けなければ、SWF の scaleMode に従う）、
 //       flash-lite（FSCommand2 を Flash Lite として実行し、fscommand2 のイベントで知らせる。detail.result に結果を入れる）。
-// プロパティ: movie（再生中の Movie）、メソッド: load(url か bytes, { label })、stop()。
-// イベント: trace（detail に文字列）、warning、error、loaded（再生を始めたとき。streaming では、まだ全部は届いていないことがある）。画面の大きさは SWF のステージの大きさ（CSS で変えられる）。
+// プロパティ: movie（再生中の Movie）、メソッド: load(url か bytes, { label })、stop()、enterFullscreen() / exitFullscreen()（ページの側から全画面にする。属性は要らない）。
+// イベント: trace（detail に文字列）、warning、error、loaded（再生を始めたとき。streaming では、まだ全部は届いていないことがある）、fullscreen（全画面に出入りしたとき。detail が真なら入った）。画面の大きさは SWF のステージの大きさ（CSS で変えられる）。
 // 入力は、マウスかタッチ（タップはクリック、なぞるとドラッグ）と、キー（要素をクリックして選んでいる間）。音は、ページを最初にクリックするかキーを押した後から鳴る。
 // ステージが画面より広ければ、縦横の比のまま、幅に収まるように縮めて表示する（スマートフォン）。
 import { Movie } from '../src/player/movie.js';
@@ -22,6 +25,11 @@ import { CanvasRenderer, decodeImage } from '../src/render/canvas.js';
 import { WebAudioOutput } from '../src/audio/webaudio.js';
 import { WebCodecsVideo } from '../src/video/webcodecs.js';
 
+// fullscreen-fit の値 → Movie の合わせ方（scaleMode の名前）と、切り替えのボタンの表示
+const FITS = { contain: ['showAll', '全体', 'Fit'], cover: ['noBorder', '切り抜き', 'Crop'], fill: ['exactFit', '引き伸ばし', 'Stretch'] };
+const BUTTON_SHOWN = 3000; // 切り替えのボタンを、最後の操作から見せておく時間（ms）
+const FULLSCREEN_WAIT = 3000; // ブラウザが全画面にするのを待つ時間（ms）。過ぎたら、断られたものとして扱う
+const MAX_FULL_PIXELS = 3840 * 2160; // 全画面で描く画素数の上限。超える画面では、粗く描いて広げる
 const STORAGE_LIMIT = 100 * 1024; // SWF ごとの保存の総量（文字数。実機の、サイトごとの既定の保存量）
 
 /**
@@ -65,7 +73,7 @@ const BLOCKED_HEADERS = new Set([
 ]);
 // 応答の大きさ。HTTP の圧縮があると、Content-Length は届くバイト列の大きさと合わないので、分からない（undefined）ことにする。
 const sizeOf = (res) => (res.headers.has('Content-Encoding') ? undefined : Number(res.headers.get('Content-Length')) || undefined);
-const GESTURE_WINDOW = 1000; // 利用者の操作（クリック・キー）の後、ページの移動を許す時間（ms）
+const GESTURE_WINDOW = 1000; // 利用者の操作（クリック・キー）の後、ページの移動と、スクリプトによる全画面を許す時間（ms）
 
 /**
  * SWF を信用するときの、移動と読み込み（Movie.load の network オプション）と、NetStream.play のファイル（media オプション）。
@@ -276,13 +284,21 @@ export function attachInput(canvas, getMovie, after = () => {}) {
 }
 
 export class FlappPlayer extends HTMLElement {
-  static observedAttributes = ['src', 'trust', 'encoding', 'match-player', 'allow-networking', 'allow-origins', 'credentials', 'allow-navigation', 'redirect-to', 'flash-lite'];
+  static observedAttributes = ['src', 'trust', 'encoding', 'match-player', 'allow-networking', 'allow-origins', 'credentials', 'allow-navigation', 'redirect-to', 'flash-lite', 'fullscreen-fit'];
   #canvas = document.createElement('canvas');
   #renderer = new CanvasRenderer(this.#canvas);
   #timer = 0;
   #generation = 0; // load のたびに増やし、古い読み込みの続きを捨てる
   #source = null; // { bytes, label, base }（属性を変えたときに読み直す。streaming で読んだときは、bytes が無い）
   #abort = null; // streaming で受け取っている通信（AbortController）
+  #lastGesture = -Infinity; // 最後に押すか離すか、キーを押した時刻（全画面を許すのに使う）
+  #filling = false; // 全画面の API が無いので、代わりに、ページの表示領域いっぱいに広げているか
+  #fitButton = null;
+  #fitTimer = 0;
+  #popped = false; // そのために、popover の属性を足したか
+  #requested = false; // ブラウザに全画面を頼んでいて、まだ取り消していないか
+  #leaving = false; // ブラウザの全画面から、出る途中か
+  #fromScript = false; // スクリプトの求めで出入りしているところか（ムービーは自分で状態を変えるので、伝えない）
   #lastInput = -Infinity; // 最後の利用者の操作（クリック・キー）の時刻
   #visible = true; // 画面の中に見えているか（見えていなければ、1 秒に 2 回だけ進める）
   movie = null;
@@ -290,8 +306,31 @@ export class FlappPlayer extends HTMLElement {
   constructor() {
     super();
     const root = this.attachShadow({ mode: 'open' });
-    root.innerHTML = '<style>:host { display: inline-block; line-height: 0; position: relative; max-width: 100%; } canvas { display: block; outline: none; max-width: 100%; height: auto; touch-action: none; }</style>';
+    root.innerHTML = `<style>:host { display: inline-block; line-height: 0; position: relative; max-width: 100%; } canvas { display: block; outline: none; max-width: 100%; height: auto; touch-action: none; }
+      :host(:fullscreen) { max-width: none; background: #000; }
+      :host([fills-window]) { display: block !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; height: 100dvh !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; transform: none !important; overflow: hidden !important; z-index: 2147483647 !important; background: #000 !important; }
+      button { display: none; position: absolute; top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); min-width: 40px; height: 40px; padding: 0; border: 1px solid #fff; border-radius: 20px; background: rgba(0, 0, 0, .6); color: #fff; font: 20px/38px sans-serif; }
+      :host([fills-window]) .close, .fit.shown { display: block; }
+      .fit { right: calc(56px + env(safe-area-inset-right, 0px)); padding: 0 14px; font-size: 14px; }</style>`;
     root.append(this.#canvas);
+    // 全画面の代わりに広げたときの、閉じるボタン（いつも SWF の絵より手前にある）
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'close';
+    close.textContent = '×';
+    close.setAttribute('aria-label', /^ja/i.test(navigator.language) ? '全画面を終わる' : 'Exit full screen');
+    close.addEventListener('click', () => this.exitFullscreen());
+    root.append(close);
+    // 合わせ方の切り替え（fullscreen-fit を付けたときの、全画面の間だけ。操作が無ければ隠れる）
+    const fit = this.#fitButton = document.createElement('button');
+    fit.type = 'button';
+    fit.className = 'fit';
+    fit.addEventListener('click', () => {
+      const names = Object.keys(FITS);
+      this.setAttribute('fullscreen-fit', names[(names.indexOf(this.getAttribute('fullscreen-fit')) + 1) % names.length]);
+    });
+    root.append(fit);
+    for (const type of ['pointermove', 'pointerdown']) this.addEventListener(type, () => { if (this.#isFull()) this.#showFit(); }, { capture: true });
     const canvas = this.#canvas;
     // マウスとキーの入力をムービーへ伝える。キー入力は、要素をクリックして選んでいる間だけ受け取る。
     const input = (handle) => (e) => {
@@ -302,11 +341,16 @@ export class FlappPlayer extends HTMLElement {
     };
     const moveTo = (movie, e) => {
       const rect = canvas.getBoundingClientRect();
-      const k = (movie.frameSize.xmax - movie.frameSize.xmin) / canvas.clientWidth; // 表示が縮んでいても、ステージの座標に合わせる（twips。枠線は除く）
-      movie.mouseMove(Math.round((e.clientX - rect.left - canvas.clientLeft) * k), Math.round((e.clientY - rect.top - canvas.clientTop) * k));
+      const k = (movie.viewport ?? movie.frameBox()).width / canvas.clientWidth; // 表示が縮んでいても、表示領域の座標に合わせる（枠線は除く）
+      const { x, y } = movie.toStage((e.clientX - rect.left - canvas.clientLeft) * k, (e.clientY - rect.top - canvas.clientTop) * k);
+      movie.mouseMove(x, y);
     };
     canvas.tabIndex = 0;
     for (const type of ['pointerdown', 'keydown']) this.addEventListener(type, () => { this.#lastInput = performance.now(); }, { capture: true });
+    for (const type of ['pointerdown', 'pointerup', 'keydown']) this.addEventListener(type, () => { this.#lastGesture = performance.now(); }, { capture: true });
+    this.addEventListener('fullscreenchange', (e) => { if (e.target === this) this.#fullscreenChanged(); });
+    window.addEventListener('resize', () => { if (this.#isFull()) this.#fullscreenChanged(); });
+    window.addEventListener('keydown', (e) => { if (this.#filling && e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); this.exitFullscreen(); } }, { capture: true });
     // 画面の外にあるときは遅くする（実機のプラグインと同じく 1 秒に 2 回）。ページが隠れているときは、ブラウザがタイマーを止める。
     if (typeof IntersectionObserver === 'function') new IntersectionObserver((entries) => { this.#visible = entries.at(-1).isIntersecting; }).observe(this);
     // ポインタ（マウス・タッチ・ペン）の入力。指を離しても、押したままの間は動きを伝え続ける（ポインタを捕まえる）。
@@ -316,9 +360,11 @@ export class FlappPlayer extends HTMLElement {
       if (!e.isPrimary) return;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* 捕まえられないポインタ（合成のイベントなど）は、捕まえずに続ける */ }
       moveTo(movie, e);
+      pressed = true;
       movie.mouseDown();
     }));
-    const release = input((movie, e) => { if (e.isPrimary) movie.mouseUp(); });
+    let pressed = false; // 絵の上で押したままか（ページのほかの所やボタンを押して離したことは、伝えない）
+    const release = input((movie, e) => { if (e.isPrimary && pressed) { pressed = false; movie.mouseUp(); } });
     window.addEventListener('pointerup', release);
     window.addEventListener('pointercancel', release);
     attachInput(canvas, () => this.movie, () => { canvas.style.cursor = this.movie.avm && !this.movie.avm.mouseVisible ? 'none' : this.movie.hoverButton ? 'pointer' : ''; this.#draw(); });
@@ -326,12 +372,125 @@ export class FlappPlayer extends HTMLElement {
   }
 
   connectedCallback() { if (this.hasAttribute('src') && !this.movie) this.#fetch(); }
-  disconnectedCallback() { this.stop(); }
+  disconnectedCallback() { this.exitFullscreen(); this.stop(); }
   attributeChangedCallback(name, old, value) {
-    if (!this.isConnected || old === value) return;
+    if (old === value) return;
+    if (name === 'fullscreen-fit') { // 読み直さずに、その場で変える
+      this.movie?.setFullscreenFit(this.#fit());
+      this.#showFit();
+      this.#draw();
+      return;
+    }
+    if (!this.isConnected) return;
     if (name === 'src') this.#fetch();
     else if (this.#source && !this.#source.bytes) this.#fetch(); // streaming: バイト列は残していないので、取り直す
     else if (this.#source) this.load(this.#source.bytes, { label: this.#source.label, base: this.#source.base });
+  }
+
+  // --- 全画面 ---
+
+  /** この要素を全画面にする（ページの側から。利用者の操作の中で呼ぶ）。全画面の API が無いか使えなければ、ページの表示領域いっぱいに広げる。 */
+  enterFullscreen() {
+    if (this.#isFull() || this.#requested) return;
+    if (!this.requestFullscreen || document.fullscreenEnabled === false) {
+      this.#filling = true;
+      this.setAttribute('fills-window', '');
+      // 使えれば popover にして、いちばん手前の層に出す（position: fixed だけでは、親に transform などがあると、その中に収まってしまう）
+      if (this.showPopover && !this.hasAttribute('popover')) { this.#popped = true; this.setAttribute('popover', 'manual'); this.showPopover(); }
+      this.#fullscreenChanged();
+      return;
+    }
+    this.#requested = true;
+    const refused = (why) => {
+      clearTimeout(timer);
+      if (!this.#requested || this.#isFull()) return;
+      this.#requested = false;
+      this.dispatchEvent(new CustomEvent('warning', { detail: `full screen was refused: ${why}` }));
+      this.#fullscreenChanged(); // スクリプトは入ったつもりでいるので、元に戻ったことを伝える
+    };
+    const timer = setTimeout(refused, FULLSCREEN_WAIT, 'no answer from the browser');
+    Promise.resolve(this.requestFullscreen({ navigationUI: 'hide' })).then(() => {
+      clearTimeout(timer);
+      if (!this.#requested && this.#isFull()) this.exitFullscreen(); // 入るのを待つ間に、取り消された
+    }, (e) => refused(e.message));
+  }
+
+  /** 全画面をやめる。 */
+  exitFullscreen() {
+    this.#requested = false;
+    if (this.#filling) {
+      this.#filling = false;
+      this.removeAttribute('fills-window');
+      if (this.#popped) { this.#popped = false; this.removeAttribute('popover'); } // 属性を外すと、手前の層からも外れる
+      this.#fullscreenChanged();
+    } else if (this.#isFull()) {
+      this.#leaving = true;
+      Promise.resolve(document.exitFullscreen()).catch(() => { this.#leaving = false; this.#fullscreenChanged(); });
+    }
+  }
+
+  #isFull() { return this.#filling || this.matches(':fullscreen'); }
+
+  #fit() { return FITS[this.getAttribute('fullscreen-fit')]?.[0] ?? null; }
+
+  // 合わせ方のボタンに今の合わせ方を出し、しばらく見せる。全画面でないか、属性が無ければ隠す。
+  #showFit() {
+    const names = FITS[this.getAttribute('fullscreen-fit')];
+    const shown = !!names && this.#isFull();
+    const ja = /^ja/i.test(navigator.language);
+    clearTimeout(this.#fitTimer);
+    this.#fitButton.className = shown ? 'fit shown' : 'fit';
+    if (!shown) return;
+    this.#fitButton.textContent = ja ? names[1] : names[2];
+    this.#fitButton.setAttribute('aria-label', ja ? `画面への合わせ方: ${names[1]}` : `Picture size: ${names[2]}`);
+    this.#fitTimer = setTimeout(() => { this.#fitButton.className = 'fit'; }, BUTTON_SHOWN);
+  }
+
+  // 全画面のときの表示領域。大きさがまだ決まっていなければ、画面の大きさ。
+  #area(full = this.#isFull()) {
+    const { width, height } = full ? { width: this.clientWidth, height: this.clientHeight } : window.screen;
+    return { width: Math.max(1, width), height: Math.max(1, height), ratio: window.devicePixelRatio || 1 };
+  }
+
+  // 実際の表示の状態を、ムービーへ伝える（入ったとき、出たとき、断られたとき、全画面のまま大きさが変わったとき）。
+  #fullscreenChanged() {
+    const on = this.#isFull();
+    if (on && this.#leaving) return; // 出る途中の resize
+    this.#leaving = false;
+    this.#requested &&= on;
+    if (!on) this.#lastGesture = -Infinity; // 抜けた直後に、スクリプトがすぐ全画面へ戻せないようにする（また操作すれば入れる）
+    this.#showFit();
+    if (!this.#fromScript) {
+      this.movie?.setFullscreen(on, on ? this.#area() : null);
+      this.#draw();
+    }
+    if (on !== this.#wasFull) this.dispatchEvent(new CustomEvent('fullscreen', { detail: on }));
+    this.#wasFull = on;
+  }
+
+  #wasFull = false;
+
+  // SWF のスクリプトによる全画面（Movie.load の fullscreen オプション）。許されていて、このプレイヤーを操作した直後だけ入れる。
+  #scriptFullscreen(generation) {
+    const mine = () => generation === this.#generation;
+    return {
+      allowed: () => this.hasAttribute('allow-fullscreen'),
+      screen: () => { const { width, height } = window.screen; return { width, height }; },
+      enter: (interactive) => {
+        if (!mine() || !this.hasAttribute('allow-fullscreen') || (interactive && this.getAttribute('allow-fullscreen') !== 'interactive')) return null;
+        if (!this.#isFull()) {
+          if (performance.now() - this.#lastGesture > GESTURE_WINDOW || navigator.userActivation?.isActive === false) return null;
+          this.#fromScript = true;
+          try { this.enterFullscreen(); } finally { this.#fromScript = false; }
+        }
+        return this.#area();
+      },
+      exit: () => {
+        if (!mine()) return;
+        this.#fromScript = true;
+        try { this.exitFullscreen(); } finally { this.#fromScript = false; }
+      },
+    };
   }
 
   async #fetch() {
@@ -392,7 +551,7 @@ export class FlappPlayer extends HTMLElement {
       movie = await open({
         trace, audio: audioOutput(), video, vp6: loadVP6, media, network: http?.network, storage: http ? trustedStorage(label || base || '') : undefined,
         onRequest: ({ kind, url }) => { if (!http) this.dispatchEvent(new CustomEvent('trace', { detail: `[${kind}] ${url}（信用していないので、開きも読みもしません）` })); },
-        matchPlayer: this.hasAttribute('match-player'), rasterize: this.#renderer.rasterizer(), decodeImage,
+        matchPlayer: this.hasAttribute('match-player'), rasterize: this.#renderer.rasterizer(), decodeImage, fullscreen: this.#scriptFullscreen(generation),
         encoding: this.getAttribute('encoding') ?? defaultEncoding(), language: navigator.language.slice(0, 2),
         // flash-lite: FSCommand2 を Flash Lite として実行する。処理は fscommand2 のイベントで受ける（detail.result に結果を入れる。
         // 入れなければ -1 = 対応していない）。
@@ -409,6 +568,8 @@ export class FlappPlayer extends HTMLElement {
     await this.#renderer.prepare(movie);
     if (generation !== this.#generation) { abort?.abort(); return; } // 読み込み中に、別の SWF が指定されたか、止められた
     this.movie = movie;
+    movie.setFullscreenFit(this.#fit());
+    if (this.#isFull()) movie.setFullscreen(true, this.#area()); // 全画面のまま、別の SWF に替わった
     this.#draw();
     this.dispatchEvent(new CustomEvent('loaded', { detail: { version: movie.version, frameRate: movie.frameRate } }));
     // フレームレートは、スクリプトが途中で変えることがあるので、毎回読む。0 は実質停止。
@@ -436,21 +597,27 @@ export class FlappPlayer extends HTMLElement {
   #draw() {
     const movie = this.movie;
     if (!movie) return;
-    const scale = window.devicePixelRatio || 1;
+    const full = this.#isFull();
+    if (full !== !!movie.viewport) return; // ブラウザが全画面に出入りしている途中。終わると、また呼ばれる
+    const ratio = window.devicePixelRatio || 1;
+    const scale = full ? Math.min(ratio, Math.sqrt(MAX_FULL_PIXELS / (movie.viewport.width * movie.viewport.height))) : ratio;
     this.#renderer.render(movie, scale);
-    this.#canvas.style.width = `${this.#canvas.width / scale}px`; // 高さは CSS（height: auto）が、縦横の比で決める
+    this.#canvas.style.width = full ? '100%' : `${this.#canvas.width / scale}px`; // 高さは CSS（height: auto）が、縦横の比で決める
+    this.#canvas.style.height = full ? '100%' : '';
   }
 }
 customElements.define('flapp-player', FlappPlayer);
 
-/** target（要素か、その中に <flapp-player> を作る入れ物）に SWF を埋め込む。<flapp-player> を返す。options: trust、encoding、matchPlayer、flashLite、streaming。 */
-export function embed(target, src, { trust = false, encoding, matchPlayer = false, flashLite = false, streaming = false } = {}) {
+/** target（要素か、その中に <flapp-player> を作る入れ物）に SWF を埋め込む。<flapp-player> を返す。options: trust、encoding、matchPlayer、flashLite、streaming、allowFullscreen（true か 'interactive'）、fullscreenFit（'contain' / 'cover' / 'fill'）。 */
+export function embed(target, src, { trust = false, encoding, matchPlayer = false, flashLite = false, streaming = false, allowFullscreen = false, fullscreenFit } = {}) {
   const el = target instanceof FlappPlayer ? target : document.createElement('flapp-player');
   if (trust) el.setAttribute('trust', '');
   if (encoding) el.setAttribute('encoding', encoding);
   if (matchPlayer) el.setAttribute('match-player', '');
   if (flashLite) el.setAttribute('flash-lite', '');
   if (streaming) el.setAttribute('streaming', '');
+  if (fullscreenFit) el.setAttribute('fullscreen-fit', fullscreenFit);
+  if (allowFullscreen) el.setAttribute('allow-fullscreen', allowFullscreen === 'interactive' ? 'interactive' : '');
   if (!(target instanceof FlappPlayer)) target.append(el);
   el.setAttribute('src', src);
   return el;

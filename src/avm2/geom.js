@@ -5,9 +5,10 @@ import { ASObject, publicKey } from './object.js';
 /**
  * クラスを定義する。戻り値は、DisplayObject に持たせるメソッドと、transform プロパティの読み書き（クラスの定義のときに渡す）。
  * @param {import('./vm.js').AVM2} vm
+ * @param {import('../player/movie.js').Movie} movie
  * @param {(d: object) => boolean} onStage  表示オブジェクトがステージに載っているか
  */
-export function installGeom(vm, onStage) {
+export function installGeom(vm, movie, onStage) {
   const c = vm.classes;
   const num = (v) => vm.toNumber(v);
   const key = { x: publicKey('x'), y: publicKey('y'), width: publicKey('width'), height: publicKey('height') };
@@ -224,8 +225,8 @@ export function installGeom(vm, onStage) {
       concatenatedMatrix: (self) => {
         const staged = onStage(self.target);
         const m = staged ? self.target.worldMatrix() : self.target.matrix;
-        const k = staged ? 1 : 5;
-        return matrix({ a: m.a * k, b: m.b * k, c: m.c * k, d: m.d * k, tx: (m.tx / 20) * k, ty: (m.ty / 20) * k });
+        const v = staged ? movie.view() : { a: 5, d: 5, tx: 0, ty: 0 }; // ステージを拡大して表示していれば、その分も入る（実機で確認）
+        return matrix({ a: m.a * v.a, b: m.b * v.d, c: m.c * v.a, d: m.d * v.d, tx: (m.tx / 20) * v.a + v.tx, ty: (m.ty / 20) * v.d + v.ty });
       },
       concatenatedColorTransform: (self) => colorTransform(worldCx(self.target)),
       pixelBounds: (self) => {

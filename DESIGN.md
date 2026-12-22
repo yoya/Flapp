@@ -79,6 +79,33 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
 - http / https 以外の URL（`javascript:` など）は開きません。
 - 別のサーバからの読み込みは、相手が CORS で許しているときだけできます。既定は信用しません（`trust` が無いか `trust=0`）。
 
+## 全画面
+
+全画面には、2 つの入り方があります。
+
+- **ページから**: `element.enterFullscreen()`、またはブラウザの `element.requestFullscreen()`。属性は要りません。
+- **SWF から**: AS3 の `stage.displayState`、AS2 の `Stage.displayState`、`fscommand("fullscreen", "true")`。`allow-fullscreen` を付けたときに、
+  プレイヤーをクリックするかキーを押してから 1 秒以内だけ入れます。許されなければ、AS3 では SecurityError #2152 になり、ほかでは何も起きません。
+
+どちらでも、SWF には同じように伝わります。実機と同じく、まず `fullScreen`（AS2 は `onFullScreen`）が届き、`scaleMode` が `noScale` なら、続けて
+`resize`（`onResize`）が届きます。`stageWidth` / `Stage.width` が表示領域の大きさになるのは `noScale` のときだけで、ほかではステージの
+大きさのままです。ステージの置き方は `scaleMode`・`align`・`fullScreenSourceRect` で決まり、余ったところには、ステージの外にある絵も見えます。
+計算は [src/player/view.js](src/player/view.js) の 1 か所で行い、描画とマウスの位置の両方が使います。
+
+- SWF が `fullScreen` で入ったときは、文字のキーと文字の入力を受け付けません（矢印、空白、Tab、Enter などは届きます）。偽の画面に
+  パスワードなどを打たせないためです。`allow-fullscreen="interactive"` を付けると、文字も使える `fullScreenInteractive` を許します。
+  ページから入ったときは制限しません。
+- ブラウザの全画面は、頼んでから実際に変わるまで間があります。スクリプトには画面の大きさで入ったと伝え、決まった大きさが違えば、もう一度
+  `resize` を届けます。ブラウザに断られるか、3 秒たっても変わらなければ、`warning` を出して元に戻します。
+- 要素の全画面に対応していないブラウザ（iPhone の Safari など）では、ページの表示領域いっぱいに広げます。右上の × か Esc で戻ります。
+- `fullscreen-fit` を付けると、合わせ方を SWF ではなくページと利用者が決めます。`contain` は内接（`showAll`）、`cover` は外接（`noBorder`）、
+  `fill` は比を無視した引き伸ばし（`exactFit`）で、どれも中央に置きます。SWF の `scaleMode`・`align`・`fullScreenSourceRect` より優先し、
+  全画面の間だけ効きます。このとき `noScale` の SWF にも、`stageWidth` などは元のステージの大きさを返します（自分で配置を組み直す SWF では、
+  付けないほうがよいことがあります）。右上のボタンで順に切り替えられ、操作が 3 秒なければボタンは隠れます。スクリプトから属性を変えても、その場で効きます。
+- 4K（3840×2160）を超える画素数の画面では、描く細かさを抑えて広げます。
+
+コードから使うときは、`Movie.load` の `fullscreen` オプションと、`movie.setFullscreen()`・`movie.setViewport()`・`movie.setFullscreenFit()`・`movie.toStage()` を使います。
+
 ## 大きさ・入力・音
 
 大きさは SWF のステージの大きさです（CSS で変えられます）。マウスの動きとボタンを伝え、キーは要素をクリックして選んでいる間だけ伝えます。
