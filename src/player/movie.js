@@ -831,11 +831,13 @@ export class Movie {
     return { width, height };
   }
 
-  #fit() { return this.displayState === 'normal' ? null : this.fullscreenFit; }
+  #fullLayout = false; // ステージを全画面の置き方にしているか（状態が変わって fullScreen のイベントが届く間は、まだ前のまま）
+
+  #fit() { return this.#fullLayout ? this.fullscreenFit : null; }
 
   #fullScreenRegion() {
     const r = this.fullScreenRect;
-    return this.displayState !== 'normal' && r && r.width > 0 && r.height > 0 ? r : null;
+    return this.#fullLayout && r && r.width > 0 && r.height > 0 ? r : null;
   }
 
   /** ステージの座標 (px) から表示領域の座標 (px) への変換 { a, d, tx, ty }。描画、マウス、concatenatedMatrix が使う。 */
@@ -906,7 +908,7 @@ export class Movie {
     const on = state !== 'normal';
     this.avm2?.display.fullscreenChanged(on, state === 'fullScreenInteractive');
     this.avm?.broadcast('Stage', 'onFullScreen', [on]);
-    if (this.displayState === state) this.#relayout(() => { this.viewport = viewport; }); // ハンドラの中で、また変わっていなければ
+    if (this.displayState === state) this.#relayout(() => { this.viewport = viewport; this.#fullLayout = on; }); // ハンドラの中で、また変わっていなければ
   }
 
   #fullscreenCommand = null; // fscommand("fullscreen") の、まだ効いていない指定

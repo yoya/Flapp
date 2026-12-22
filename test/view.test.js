@@ -106,4 +106,9 @@ test('ホストが合わせ方を決めると、全画面の間だけ、scaleMod
   movie.setFullscreenFit(null); // スクリプトに任せると、noScale の大きさになって、resize が届く
   assert.deepEqual(movie.view(), { a: 1, d: 1, tx: 0, ty: 0 });
   assert.match(movie.traces.join(), /onResize .* stage=1728x1117/);
+  movie.setFullscreenFit('showAll');
+  movie.traces.length = 0;
+  movie.setFullscreen(false); // 大きさは元のステージのままだったので、抜けても resize は届かない
+  assert.match(movie.traces.join(), /onFullScreen .*stage=240x160/);
+  assert.doesNotMatch(movie.traces.join(), /onResize/);
 });
