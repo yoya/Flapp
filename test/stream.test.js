@@ -194,6 +194,34 @@ test('zlib: 壊れているところまでの中身は、どこで切って渡�
   }
 });
 
+test('LZMA: 届いた分から読める。壊れているところまでと、途中で切れたところまでの中身は使う', async () => {
+  const bytes = files.find(([file]) => file === 'zws-hello.swf')[1];
+  const whole = await parseSWF(bytes);
+  const seen = [];
+  let sent = 0;
+  async function* slowly(end = bytes.length, error) {
+    for (; sent < end; sent += 100) yield bytes.slice(sent, Math.min(sent + 100, end));
+    if (error) throw error;
+  }
+  for await (const part of readSWF(slowly())) if (part.type === 'header') seen.push(sent);
+  assert.ok(seen[0] < 300 && bytes.length > 1000, `ヘッダが出たのは ${seen[0]} バイト目`);
+  // 途中から壊れているもの: どこで切って渡しても、同じだけ読める。
+  const bad = bytes.slice();
+  bad.fill(0xff, bytes.length >> 1);
+  const counts = [];
+  for (const n of [1, 7, 500, bad.length]) {
+    const got = await readAll(cut(bad, () => n));
+    assert.equal(got.version, whole.version);
+    counts.push(got.end.decoded);
+  }
+  assert.ok(counts[0] > 500);
+  assert.equal(new Set(counts).size, 1);
+  sent = 0;
+  const cutOff = await readAll(slowly(1000, new TypeError('network error')));
+  assert.equal(cutOff.end.error.message, 'network error');
+  assert.ok(cutOff.end.decoded > 500 && cutOff.end.decoded < whole.fileLength);
+});
+
 test('zlib: 小さなデータが大きく展開されても、FileLength で止まる', async () => {
   const body = deflateSync(Buffer.alloc(64 * 1024 * 1024));
   const bytes = Uint8Array.from([0x43, 0x57, 0x53, 8, ...u32(1000), ...body]);

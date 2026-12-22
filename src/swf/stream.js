@@ -1,7 +1,8 @@
 // SWF を、届いた分ずつ読む。結果は、全部揃ってから読む parseSWF（parse.js）と同じになる。
 import { inflateStream, joinBytes } from './inflate.js';
-import { TAG_END, lzmaBody, readMovieHeader, readSignature, readTag, readTags } from './parse.js';
-import { Reader } from './reader.js';
+import { LZMADecoder } from './lzma.js';
+import { TAG_END, readMovieHeader, readSignature, readTag, readTags } from './parse.js';
+import { Reader, SWFError } from './reader.js';
 
 const TAG_SHOW_FRAME = 1;
 // readFrames の最初の 1 つに、続けて届く分をどこまで含めるか: この時間（ミリ秒）途切れるまで、長くても FIRST_WAIT まで。
@@ -16,7 +17,6 @@ const FIRST_WAIT = 100;
  * received は受け取ったバイト数（圧縮されたまま）、decoded は展開後のバイト数（どちらも先頭の 8 バイトを含む）。
  * complete は End タグまで届いたか。error は、source が途中で失敗したときの理由（それまでに届いた分は、普通に返す）。
  * ヘッダが読めなければ SWFError を、ヘッダより前に source が失敗したらその理由を投げる。
- * LZMA は分割して展開できないので、全部届いてからまとめて返す。
  * 途中でやめる（for await を抜ける）と、source も止める。
  * @param {ReadableStream<Uint8Array> | AsyncIterable<Uint8Array> | Iterable<Uint8Array>} source
  *   渡したバイト列は写さずに使うので、後から書き換えないこと
@@ -63,12 +63,7 @@ export async function* readSWF(source, { maxLength = 256 * 1024 * 1024 } = {}) {
     let started = false;
     const parts = compression === 'none' ? plain(next, bodyLength)
       : compression === 'zlib' ? inflateStream(next, bodyLength, status)
-        : whole(async () => {
-          const chunks = [file];
-          for (let chunk; (chunk = await pull());) chunks.push(chunk);
-          if (error) throw error;
-          return lzmaBody(joinBytes(chunks), bodyLength, warnings);
-        });
+        : lzmaStream(next, bodyLength, status, warnings, () => error);
     for await (const part of parts) {
       const tags = parser.push(part);
       if (!parser.header) continue;
@@ -80,7 +75,7 @@ export async function* readSWF(source, { maxLength = 256 * 1024 * 1024 } = {}) {
     while (started && await pull()) yield { type: 'tags', tags: [], received, decoded: 8 + parser.size, warnings: [] };
 
     // 途中で切れたときの展開の誤りは、切れたことの結果なので、別には知らせない。
-    if (status.damaged && !error) warnings.push(`zlib data is damaged (${status.damaged}); the decoded part is used`);
+    if (status.damaged && !error) warnings.push(`${compression} data is damaged (${status.damaged}); the decoded part is used`);
     else if (status.truncated) warnings.push('decompressed data exceeds FileLength; the rest is ignored');
     if (parser.size < bodyLength) warnings.push(`data is ${bodyLength - parser.size} bytes shorter than FileLength`);
     if (!started && error) throw error;
@@ -179,8 +174,38 @@ async function* plain(next, limit) {
   }
 }
 
-async function* whole(read) {
-  yield await read();
+// LZMA の本体（圧縮データの長さ、LZMA のプロパティ、LZMA のデータ）を、届いた分ずつ展開する。途中で壊れていたら、そこまでを使う
+// （何も展開できていなければ SWFError を投げる）。failure は、受信が途中で切れた理由。
+async function* lzmaStream(next, limit, status, warnings, failure) {
+  let head = new Uint8Array(0);
+  while (head.length < 9) {
+    const chunk = await next();
+    if (!chunk) {
+      if (failure()) throw failure();
+      throw new SWFError('ZWS header is truncated');
+    }
+    head = joinBytes([head, chunk]);
+  }
+  const compressedLength = new DataView(head.buffer, head.byteOffset).getUint32(0, true);
+  const decoder = new LZMADecoder(head.subarray(4, 9), limit);
+  let read = 0; // 受け取った、LZMA のデータの長さ
+  let total = 0;
+  const decode = (chunk, last) => {
+    const part = decoder.push(chunk, last);
+    total += part.length;
+    if (decoder.error && !total) throw decoder.error;
+    if (decoder.error) status.damaged = decoder.error.message;
+    return part;
+  };
+  for (let chunk = head.subarray(9); chunk && !decoder.done && !decoder.error; chunk = await next()) {
+    const part = decode(chunk.subarray(0, compressedLength - read), read + chunk.length >= compressedLength);
+    read = Math.min(read + chunk.length, compressedLength);
+    yield part;
+  }
+  if (!decoder.done && !decoder.error && !failure()) {
+    if (read < compressedLength) warnings.push(`ZWS compressed length ${compressedLength} exceeds the file (${read} bytes left)`);
+    yield decode(new Uint8Array(0), true);
+  }
 }
 
 // 展開した本体を受け取って、揃ったタグを返す。

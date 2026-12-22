@@ -40,7 +40,6 @@ With `streaming`, the SWF in `src` is played from the frames that have arrived, 
 as in the real player (scripts that watch the loading progress also work as in the real player). Without it, playback starts after the whole file has arrived.
 
 - If the connection is lost partway, a `warning` event is sent and playback stops at the last frame that arrived.
-- An LZMA-compressed (ZWS) SWF starts playing after the whole file has arrived.
 - When a SWF has streaming sound on its main timeline and the data does not arrive fast enough for the sound, the sound and the playhead stop, as in the real player,
   and resume after 5 more seconds have been buffered. Scripts can change this time with `_soundbuftime` (`SoundMixer.bufferTime` in AS3).
   This starts at the third frame that has sound. In the real player, the frame where it stops and the moment it resumes vary slightly each time, depending on how the audio device starts.

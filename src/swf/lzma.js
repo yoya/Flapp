@@ -10,6 +10,8 @@ const NUM_FULL_DISTANCES = 1 << (END_POS_MODEL_INDEX >>> 1);
 const MATCH_MIN_LEN = 2;
 const TOP_VALUE = 1 << 24;
 
+const MAX_SYMBOL_INPUT = 20; // 1 つの記号（リテラルか一致）が読む、圧縮データの最大のバイト数（参照実装の LZMA_REQUIRED_INPUT_MAX）
+
 const probs = (n) => new Uint16Array(n).fill(1024);
 const trees = (count, bits) => Array.from({ length: count }, () => probs(1 << bits));
 const lenDecoder = () => ({
@@ -26,6 +28,43 @@ const lenDecoder = () => ({
  * @returns {Uint8Array}       展開結果（終端マーカーで早く終わった場合は outSize より短い）
  */
 export function lzmaDecode(props, data, outSize) {
+  const decoder = new LZMADecoder(props, outSize);
+  const out = decoder.push(data, true);
+  if (decoder.error) throw decoder.error;
+  return out;
+}
+
+/**
+ * 届いた分ずつ展開する。push(data, last) は、圧縮データの続きを渡して、新しく展開できた分を返す（書き換わらないので、写さなくてよい）。
+ * last が偽の間は、記号の途中でデータが尽きないように、最後の少しを次へ持ち越す。done は、展開が終わったか。
+ * 壊れていたら、そこまでに展開できた分を返して、error に理由を入れる（続きは渡せない）。
+ */
+export class LZMADecoder {
+  done = false;
+  error = null;
+  #held = new Uint8Array(0);
+  #run;
+
+  constructor(props, outSize) {
+    this.#run = decoder(props, outSize);
+  }
+
+  push(data, last = false) {
+    if (this.#held.length) {
+      const joined = new Uint8Array(this.#held.length + data.length);
+      joined.set(this.#held);
+      joined.set(data, this.#held.length);
+      data = joined;
+    }
+    const { out, used, done, error } = this.#run(data, last);
+    this.error = error;
+    this.#held = data.slice(used);
+    this.done = done;
+    return out;
+  }
+}
+
+function decoder(props, outSize) {
   const corrupt = (why) => new SWFError(`LZMA: ${why}`);
   if (props.length < 5) throw corrupt('properties too short');
   let d = props[0];
@@ -37,6 +76,7 @@ export function lzmaDecode(props, data, outSize) {
   const dictSize = Math.max(4096, (props[1] | (props[2] << 8) | (props[3] << 16) | (props[4] << 24)) >>> 0);
 
   // --- レンジデコーダ ---
+  let data;
   let inPos = 0;
   const readByte = () => {
     if (inPos >= data.length) throw corrupt('unexpected end of data');
@@ -44,9 +84,13 @@ export function lzmaDecode(props, data, outSize) {
   };
   let range = 0xffffffff;
   let code = 0;
-  if (readByte() !== 0) throw corrupt('bad first byte');
-  for (let i = 0; i < 4; i++) code = ((code << 8) | readByte()) >>> 0;
-  if (code === range) throw corrupt('bad initial code');
+  let started = false;
+  const start = () => {
+    if (readByte() !== 0) throw corrupt('bad first byte');
+    for (let i = 0; i < 4; i++) code = ((code << 8) | readByte()) >>> 0;
+    if (code === range) throw corrupt('bad initial code');
+    started = true;
+  };
 
   const normalize = () => {
     if (range < TOP_VALUE) {
@@ -141,10 +185,25 @@ export function lzmaDecode(props, data, outSize) {
   const posMask = (1 << pb) - 1;
   const lpMask = (1 << lp) - 1;
 
-  for (;;) {
-    // 必要な長さが揃ったら終わる。終端マーカーの有無は問わない（後続のデータは読まない）。
-    if (pos === outSize) break;
+  let ended = false; // 終端マーカーまで読んだ
 
+  return (input, last) => {
+    data = input;
+    inPos = 0;
+    const from = pos;
+    const limit = last ? Infinity : data.length - MAX_SYMBOL_INPUT; // ここまでに始まる記号だけを読む
+    let error = null;
+    try {
+      if (!started && limit >= 0) start();
+      // 必要な長さが揃ったら終わる。終端マーカーの有無は問わない（後続のデータは読まない）。
+      while (pos < outSize && !ended && inPos <= limit) step();
+    } catch (e) {
+      error = e;
+    }
+    return { out: out.subarray(from, pos), used: inPos, done: pos === outSize || ended, error };
+  };
+
+  function step() {
     const posState = pos & posMask;
     if (decodeBit(isMatch, (state << NUM_POS_BITS_MAX) + posState) === 0) {
       // リテラル
@@ -165,7 +224,7 @@ export function lzmaDecode(props, data, outSize) {
       while (symbol < 0x100) symbol = (symbol << 1) | decodeBit(litProbs, base + symbol);
       out[pos++] = symbol - 0x100;
       state = state < 4 ? 0 : state < 10 ? state - 3 : state - 6;
-      continue;
+      return;
     }
 
     let len;
@@ -178,7 +237,7 @@ export function lzmaDecode(props, data, outSize) {
           state = state < 7 ? 9 : 11;
           out[pos] = out[pos - rep0 - 1];
           pos++;
-          continue;
+          return;
         }
       } else {
         let dist;
@@ -208,7 +267,8 @@ export function lzmaDecode(props, data, outSize) {
       rep0 = decodeDistance(len);
       if (rep0 === 0xffffffff) {
         if (code !== 0) throw corrupt('bad end marker');
-        break; // 終端マーカー
+        ended = true; // 終端マーカー
+        return;
       }
     }
     if (rep0 >= dictSize || rep0 >= pos) throw corrupt('bad distance');
@@ -216,6 +276,4 @@ export function lzmaDecode(props, data, outSize) {
     len = Math.min(len + MATCH_MIN_LEN, outSize - pos); // 宣言された長さを超える分は書かない
     for (; len > 0; len--, pos++) out[pos] = out[pos - rep0 - 1]; // 重なりがあるので 1 バイトずつ
   }
-
-  return pos === outSize ? out : out.subarray(0, pos);
 }
