@@ -126,7 +126,9 @@ The size is the SWF's stage size. When the page sets both the width and the heig
   Scripts can change it with `Stage.scaleMode` and `Stage.align`.
 - With `box-fit`, the page chooses the fit instead of the SWF. The values and the effect are the same as for `fullscreen-fit`, only while not in full screen.
 - "ブラウザの枠いっぱい" (fill the browser window) on the playback page stretches the element over the viewport with CSS and uses this box. To the SWF it looks
-  as if it were simply placed in a large box.
+  as if it were simply placed in a large box. The fit is switched with `box-fit`. The buttons at the top right hide after three seconds without input. If the
+  device goes full screen meanwhile, Esc ends full screen first. When entered by touch, the focus is not moved to where keys are received, so that the
+  on-screen keyboard does not appear.
 - The scripts of the first frame already see the size of the box. When the box changes, `resize` (`onResize`) arrives and `stageWidth` and so on change only with `noScale`.
 - When only the width or only the height is set, when `height: 100%` is used in a parent without a definite height, or when there is only `min-height`, it is not treated as a box
   and the SWF is shown at the stage size (shrunk with its ratio kept if it is too wide; it is drawn at the smaller size, not drawn and then shrunk).
@@ -137,7 +139,8 @@ The size is the SWF's stage size. When the page sets both the width and the heig
 Mouse movement and buttons are passed on; keys are passed on only while the element has been clicked and is selected.
 Sound plays after the page is first clicked or a key is pressed.
 
-Changing an attribute such as `src` or `trust` loads the SWF again. The character encoding of SWF 5 and earlier cannot be determined from the file, so it is chosen with `encoding` or from the list on the playback page.
+Changing an attribute such as `src`, `trust`, `scale`, or `salign` loads the SWF again from the start. `box-fit` and the three attributes for full screen
+(`allowFullScreen`, `allowFullScreenInteractive`, and `fullscreen-fit`) take effect without loading it again. The character encoding of SWF 5 and earlier cannot be determined from the file, so it is chosen with `encoding` or from the list on the playback page.
 
 # Behavior on smartphones
 
@@ -275,7 +278,7 @@ What still differs from the real player:
 - The specification documents that the implementation is based on are in [docs/](docs/) (SWF File Format Specification v19, AVM2 Overview, and Video File Format Specification v10).
 - Behavior that the documents do not describe is matched by playing the same SWF in the real player (the debugger version of the Flash Player included with Adobe Animate) and comparing its `trace()` output and screen.
   The real player is used only to check behavior. Its code is not analyzed or ported.
-- The real player's output is committed in `test/expected/`, so running the tests alone does not need the real player.
+- The real player's traces are committed in `test/expected/` (the screen images are not kept in git), so running the tests alone does not need the real player.
   Regenerating it (`npm run oracle`) requires macOS and the real player.
 - Test SWFs are committed in `test/fixtures/`. To rebuild them, besides `npm run fixtures`, you need Java and FFDec for the ActionScript compilers `tools/mkas.js` / `tools/mkas3.js`.
 - Some character metrics depend on the device font, so they do not always match the real player. The line height and the baseline use metrics measured on the real player (on macOS with a Japanese environment)

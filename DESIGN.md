@@ -121,6 +121,8 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
   スクリプトは `Stage.scaleMode` と `Stage.align` で変えられます。
 - `box-fit` を付けると、合わせ方を SWF ではなくページが決めます。値と効き方は `fullscreen-fit` と同じで、全画面でない間だけ効きます。
 - 再生ページの「ブラウザの枠いっぱい」は、要素を CSS で表示領域いっぱいに広げて、この枠を使います。SWF からは、大きな枠に貼られただけに見えます。
+  合わせ方は `box-fit` で切り替えます。右上のボタンは、操作が 3 秒なければ隠れます。この間に端末の全画面に入ったときは、Esc は全画面を先に終わります。
+  タッチで入ったときは、画面のキーボードが出ないように、キーを受ける所へは移しません。
 - 枠の大きさは、最初のフレームのスクリプトから見えます。枠が変わると、`noScale` のときだけ `resize`（`onResize`）が届き、`stageWidth` なども変わります。
 - 幅か高さの片方だけを決めたとき、親の高さが決まっていない `height: 100%`、`min-height` だけのときは、枠とは見なさず、ステージの大きさのまま映します
   （はみ出す幅は、比を保って縮めます。描いた絵を縮めるのではなく、縮んだ大きさで描きます）。
@@ -130,7 +132,8 @@ ActionScript 3 のコード、クラスとの結び付け、`attachMovie` 用の
 マウスの動きとボタンを伝え、キーは要素をクリックして選んでいる間だけ伝えます。
 音は、ページを最初にクリックするかキーを押した後から鳴ります。
 
-`src`・`trust` などの属性を変えると、読み直します。SWF 5 以前の文字コードは、ファイルからは判別できないので、`encoding` か、再生ページの一覧で選びます。
+`src`・`trust`・`scale`・`salign` などの属性を変えると、SWF を最初から読み直します。`box-fit` と、全画面の 3 つの属性（`allowFullScreen`・
+`allowFullScreenInteractive`・`fullscreen-fit`）は、読み直さずに効きます。SWF 5 以前の文字コードは、ファイルからは判別できないので、`encoding` か、再生ページの一覧で選びます。
 
 # スマートフォンでの動き
 
@@ -270,7 +273,7 @@ IME は変換中の文字列を `movie.compose(text)`、コピー・切り取り
 - 実装のもとにした仕様書は [docs/](docs/) にあります（SWF File Format Specification v19、AVM2 Overview、Video File Format Specification v10）。
 - 仕様書に無い挙動は、実機（Adobe Animate 同梱の Flash Player デバッガ版）で同じ SWF を再生し、`trace()` の出力や画面と
   突き合わせて合わせています。実機は挙動を確かめるためだけに使い、そのコードは解析も移植もしていません。
-- 実機の出力は `test/expected/` にコミットしてあるので、テストを走らせるだけなら実機は不要です。
+- 実機の trace は `test/expected/` にコミットしてあるので（画面の画像は git の対象外）、テストを走らせるだけなら実機は不要です。
   取り直す (`npm run oracle`) には、macOS と実機が要ります。
 - テスト用の SWF も `test/fixtures/` にコミットしてあります。作り直すには、`npm run fixtures` のほかに、
   ActionScript をコンパイルする `tools/mkas.js` / `tools/mkas3.js` 用の Java と FFDec が要ります。
