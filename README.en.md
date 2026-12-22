@@ -46,7 +46,7 @@ It loads ES modules, so serve it over http, not as a file (`npm run serve` also 
 | `scale`, `salign` | How the stage is placed in a box sized with CSS ([details](DESIGN.en.md#size-input-and-sound)). `scale` is `showall` (the default), `noborder`, `exactfit`, or `noscale`. `salign` is the edges to align to, a combination of `t`, `b`, `l`, and `r` |
 | `fullscreen-fit` | How to fit the picture in full screen when the aspect ratios differ: `contain` (show all of it), `cover` (no margins, cropping the rest), or `fill` (stretch, ignoring the ratio). It also adds a button for switching in full screen |
 | `encoding` | The character encoding for SWF 5 and earlier (by default it is chosen from the browser's language) |
-| `match-player` | Do not show what the real player does not show |
+| `match-player` | Do not show what the real player does not show, such as rotated text fields in device fonts |
 | `flash-lite` | Run FSCommand2 as Flash Lite does, for SWFs made for mobile phones ([details](DESIGN.en.md#fscommand2-of-flash-lite)) |
 
 - The size is the SWF's stage size. When CSS sets both the width and the height, the SWF fills that box (`width: 100%; height: 100vh` fills the browser window). Sound plays after the page is first clicked or a key is pressed.

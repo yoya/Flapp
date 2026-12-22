@@ -211,9 +211,10 @@ export class Movie {
    *             save: (名前, 文字列 | null) => 書けたか   flush() と saveSharedObjects() で書く。null はその名前を消す（clear()）
    *             名前は、スクリプトが getLocal に渡したもの。SWF ごとの区別は、ホストが付ける（実機は SWF の URL で分ける）。
    *             文字列は 100 KB まで。形式は player/sharedstore.js を参照
-   *   matchPlayer: true にすると、見た目を実機の Flash Player に寄せる。既定は false。今のところ、次の 2 つが変わる:
+   *   matchPlayer: true にすると、見た目を実機の Flash Player に寄せる。既定は false。今のところ、次の 3 つが変わる:
    *             - 復号はできるが実機が映さないもの（インターレースの VP6）を、実機と同じに映さない
    *             - 埋め込みの H.263 / VP6 を整数倍で置いたとき、実機と同じに、横方向だけ右隣の画素と混ぜて描く
+   *             - 画面で回転・傾き・裏返しになる、端末のフォントのテキストフィールドを、実機と同じに枠ごと映さない
    *   fscommand2: (command, args, { setVariable }) => number | string   Flash Lite の FSCommand2 を処理する関数（ActionScript 1 / 2）。
    *             渡すと、FSCommand2 を Flash Lite として実行する（引数を取り出して、結果を積む。結果が数値でも文字列でもなければ -1）。
    *             setVariable(name, value) は、呼んだタイムラインの変数へ書く。省略すると、デスクトップ版の実機と同じく、命令を読み飛ばす

@@ -19,6 +19,7 @@
 import { MovieClip } from '../player/movie.js';
 import { lift, multiply as multiply3D, project, transform as transform3D } from '../player/matrix3d.js';
 import { applyFilters } from './filters.js';
+import { fillOutline, strokeOutline } from './outline.js';
 
 const GRADIENT_HALF = 16384; // グラデーションは (-16384, -16384)〜(16384, 16384) の正方形で定義される
 const IDENTITY_CX = null;
@@ -92,6 +93,13 @@ function directionOf(text) {
   return strong && RTL.test(strong[0]) ? 'rtl' : 'ltr';
 }
 
+// バージョン 7 以前の補間なしで、境目にちょうど乗った点が倒れる向き（装置の画素でのずらし量）。実機は、拡大率 zoom の逆数を 1/65536 刻みに
+// 丸めて使うらしく、切り上がれば後ろの、切り下がれば 1 つ手前のビットマップの画素になる（ウィンドウの大きさを変えた実機の画面から求めた）。
+// バージョン 6 以前は、ステージの倍率がちょうど 1・2・3 のとき（before）、いつも手前になる。
+export const tieBreak = (zoom, before) => (before || Math.round(65536 / zoom) * zoom < 65536 - 1e-3 ? 1e-3 : -1e-3);
+
+const OUTLINE_BUDGET = 3000; // 1 コマに輪郭を作り直す量の上限（塗りの命令 1 つを 1、線の命令 1 つを 6 と数える）
+
 /**
  * 線の太さ（デバイスピクセル）と、点の座標の寄せ方。大きさを変えた実機の画面から求めた規則:
  *  - 1 以下は 1 画素（極細線）。
@@ -106,6 +114,11 @@ export function deviceStroke(raw, hinted = false) {
   }
   return { width: Math.floor(raw * 2 + 0.3) / 2, snap: (v) => v };
 }
+
+// 実機が、端末のフォントのテキストフィールドを映す向きか。回転・傾き・裏返しがあると、枠も背景も映さない（matchPlayer のときだけ見る）。
+// m は、画面まで掛け合わせた行列（twips から装置の画素）。親の回転と打ち消し合って正立していれば映る。しきい値は、2 倍解像度の実機の
+// 画面で、傾きを少しずつ変えて測った（装置の画素で 1 px あたり 0.004 は映り、0.005 は映らない）。
+export const upright = (m) => m.a > 0 && m.d > 0 && Math.abs(m.b) * 20 < 0.0045 && Math.abs(m.c) * 20 < 0.0045;
 
 const resetTransform = (ctx) => ctx.setTransform(1, 0, 0, 1, 0, 0);
 const domToMatrix = (m) => ({ a: m.a, b: m.b, c: m.c, d: m.d, tx: m.e, ty: m.f });
@@ -208,6 +221,7 @@ export class CanvasRenderer {
     ctx.fillRect(0, 0, width, height);
 
     this.movie = movie;
+    this.outlineBudget = OUTLINE_BUDGET;
     const view = movie.view(); // 表示領域の中での、ステージの置き方
     const sx = view.a * scale, sy = view.d * scale;
     this.scale = { x: sx, y: sy }; // フィルタの大きさは、ステージと一緒に、縦横別に拡大する（実機の画面で確認）
@@ -236,7 +250,7 @@ export class CanvasRenderer {
    */
   #rasterize(movie, d, m, width, height) {
     const sub = new CanvasRenderer(new OffscreenCanvas(width, height));
-    Object.assign(sub, { movie, scale: { x: 1, y: 1 }, compiled: this.compiled, sliced: this.sliced, bitmaps: this.bitmaps, tinted: this.tinted, padded: this.padded, blended: this.blended, decoding: this.decoding, decodes: this.decodes });
+    Object.assign(sub, { movie, scale: { x: 1, y: 1 }, outlineBudget: OUTLINE_BUDGET, compiled: this.compiled, sliced: this.sliced, bitmaps: this.bitmaps, tinted: this.tinted, padded: this.padded, blended: this.blended, decoding: this.decoding, decodes: this.decodes });
     sub.base = { a: m.a / 20, b: m.b / 20, c: m.c / 20, d: m.d / 20, tx: m.tx, ty: m.ty };
     sub.#drawContent(sub.ctx, d, sub.base, IDENTITY_CX, false);
     return sub.ctx.getImageData(0, 0, width, height).data;
@@ -398,6 +412,7 @@ export class CanvasRenderer {
       if (this.slice?.clip === child.parent) this.#drawShape(ctx, this.#sliced(child.character.paths, child.matrix), this.slice.m, cx, mask);
       else this.#drawShape(ctx, child.character.paths, m, cx, mask);
     } else if (child.character.type === 'edittext' || child.character.type === 'video') {
+      if (this.movie.matchPlayer && child.character.type === 'edittext' && !child.embedFonts && !upright(m)) return;
       this.#drawShape(ctx, child.paths(), m, cx, mask);
     } else if (child.character.type === 'morph') {
       this.#drawShape(ctx, child.character.pathsAt(child.ratio), m, cx, mask);
@@ -553,8 +568,6 @@ export class CanvasRenderer {
         const space = domMatrix(style.matrix);
         if (space.a * space.d - space.b * space.c !== 0) {
           compiled.spaceMatrix = space;
-          compiled.spacePath = new Path2D();
-          compiled.spacePath.addPath(path, space.inverse());
         }
       }
       return compiled;
@@ -594,32 +607,58 @@ export class CanvasRenderer {
     resetTransform(ctx);
   }
 
+  // 命令 op の、装置の画素での輪郭（render/outline.js）。前と同じ行列なら、前に作ったものを使う。
+  // 1 コマに作り直す量には上限があり、超えた分は null を返す（ブラウザに任せて描く。縁の濃さが少し違うだけ）。毎コマ何千本も線を引く
+  // スクリプトで遅くならないようにするため。続けて同じ所に置かれたものは、次のコマから順に作る。
+  #outline(op, m, weight, make) {
+    const last = op.outline;
+    const same = last && last.a === m.a && last.b === m.b && last.c === m.c && last.d === m.d && last.tx === m.tx && last.ty === m.ty;
+    if (same && last.path) return last.path;
+    const cost = op.path.length * weight;
+    const path = this.outlineBudget >= (same ? 1 : cost) ? make() : null;
+    if (path) this.outlineBudget -= cost;
+    op.outline = { a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx, ty: m.ty, path };
+    return path;
+  }
+
   #fill(ctx, op, m, cx) {
     const { style } = op;
     const rule = op.evenOdd ? 'evenodd' : 'nonzero';
-    ctx.setTransform(m.a, m.b, m.c, m.d, m.tx, m.ty);
+    let outline = this.#outline(op, m, 1, () => fillOutline(op.path, m));
+    if (!outline) {
+      outline = new Path2D();
+      outline.addPath(op.path2d, domMatrix(m));
+    }
     if (style.type === 'solid') {
+      resetTransform(ctx);
       ctx.fillStyle = css(style.color, cx);
-      ctx.fill(op.path2d, rule);
+      ctx.fill(outline, rule);
       return;
     }
     const space = op.spaceMatrix;
     if (!space && style.type !== 'bitmap') {
       // 行列がつぶれたグラデーションは最後の色で塗りつぶす。
+      resetTransform(ctx);
       ctx.fillStyle = css(style.stops.at(-1)?.color ?? { r: 0, g: 0, b: 0, a: 0 }, cx);
-      ctx.fill(op.path2d, rule);
+      ctx.fill(outline, rule);
       return;
     }
     if (!space) return;
+    ctx.setTransform(m.a, m.b, m.c, m.d, m.tx, m.ty);
     ctx.transform(space.a, space.b, space.c, space.d, space.e, space.f);
-    if (this.#paint(ctx, style, cx, m, style.type === 'bitmap' && !style.repeat ? reachOf(op, space) : null)) ctx.fill(op.spacePath, rule);
+    const inverse = ctx.getTransform().inverse(); // 輪郭を、塗りの定義空間へ移す
+    if (Number.isFinite(inverse.a) && this.#paint(ctx, style, cx, m, style.type === 'bitmap' && !style.repeat ? reachOf(op, space) : null)) {
+      const path = new Path2D();
+      path.addPath(outline, inverse);
+      ctx.fill(path, rule);
+    }
     ctx.globalAlpha = 1;
   }
 
   // バージョンの古い SWF の、ビットマップ塗りの色を引く位置のずれ（実機の画面から求めた規則。ビットマップの画素の単位で返す）。
   //   バージョン 8 以降: 装置の画素の中心で引く（Canvas の標準）。
   //   バージョン 7 以前: 装置の画素の左上の角で引く。補間なしでは、絵が装置の画素で 0.5 だけ右下へ動いて見える。
-  //     境目にちょうど乗った点は、バージョン 7 では後ろの、6 以前では 1 つ手前のビットマップの画素になる（わずかに動かす量を変えて再現する）。
+  //     境目にちょうど乗った点が、前後どちらのビットマップの画素になるかは、拡大率で変わる（tieBreak。わずかに動かす量で再現する）。
   //     補間ありでは、ビットマップの画素の左上の角を基準に補間する（拡大率 s のとき、絵が装置の画素で (s - 1) / 2 だけ
   //     左上へ動いて見える。s = 1 なら同じ）。
   //   バージョン 6 以前は、図形を置く位置（world の平行移動）の小数が、装置の画素へ四捨五入された位置を、ビットマップの
@@ -635,7 +674,7 @@ export class CanvasRenderer {
     const m = ctx.getTransform();
     const inverse = new DOMMatrix([m.a, m.b, m.c, m.d, 0, 0]).inverse();
     // 補間なしで、ちょうど境目に乗る点が、割り切れる値の誤差でどちらへ倒れるかを決める量（装置の画素）。
-    // 倒れる向きはバージョン 8 以降と 7 は後ろの、6 以前は 1 つ手前のビットマップの画素。
+    // バージョン 8 以降は、いつも後ろのビットマップの画素。
     const shift = (k, rx, ry) => { const p = inverse.transformPoint(new DOMPoint(k + rx, k + ry)); return { du: p.x, dv: p.y }; };
     if (version >= 8) return style.smooth ? { du: 0, dv: 0 } : { ...shift(-1e-3, 0, 0), nearest: true };
     // 置く位置を丸める分（装置の画素）。
@@ -643,7 +682,12 @@ export class CanvasRenderer {
     const sx = Math.hypot(m.a, m.b), sy = Math.hypot(m.c, m.d); // ビットマップの 1 画素あたりの装置の画素数
     const unit = version <= 6 && Math.abs(sx - 1) < 1e-3 && Math.abs(sy - 1) < 1e-3 && Math.abs(m.b) < 1e-3 && Math.abs(m.c) < 1e-3;
     const animated = (this.movie.root?.totalFrames ?? 1) > 1;
-    if (!style.smooth || unit || animated) return { ...shift(version <= 6 ? 0.5 + 1e-3 : 0.5 - 1e-3, rx, ry), nearest: true };
+    if (!style.smooth || unit || animated) {
+      if (m.b !== 0 || m.c !== 0) return { ...shift(version <= 6 ? 0.5 + 1e-3 : 0.5 - 1e-3, rx, ry), nearest: true };
+      const before = version <= 6 && [1, 2, 3].includes(Math.round(this.scale.x * 1e4) / 1e4);
+      const dx = 0.5 + tieBreak(sx, before), dy = 0.5 + tieBreak(sy, before);
+      return { ...shift(0, dx + rx, dy + ry), nearest: true };
+    }
     if (!(sx > 0 && sy > 0)) return { du: 0, dv: 0 };
     const p = inverse.transformPoint(new DOMPoint(rx, ry));
     return { du: 0.5 / sx - 0.5 + p.x, dv: 0.5 / sy - 0.5 + p.y };
@@ -737,17 +781,8 @@ export class CanvasRenderer {
     if (style.noHScale && style.noVScale) objectScale = 1 / 20;
     else if (style.noVScale) objectScale = Math.hypot(m.a, m.b);
     else if (style.noHScale) objectScale = Math.hypot(m.c, m.d);
-    const { width, snap } = deviceStroke(style.width * objectScale, style.pixelHinting);
-    const path = new Path2D();
-    const points = []; // 部分パスごとの、デバイス座標の点の列
-    for (const cmd of op.path) {
-      if (cmd[0] === 'Z') { path.closePath(); points.at(-1).closed = true; continue; }
-      const at = [];
-      for (let i = 1; i < cmd.length; i += 2) at.push([snap(m.a * cmd[i] + m.c * cmd[i + 1] + m.tx), snap(m.b * cmd[i] + m.d * cmd[i + 1] + m.ty)]);
-      if (cmd[0] === 'M') { path.moveTo(...at[0]); points.push([]); } else if (cmd[0] === 'L') path.lineTo(...at[0]);
-      else path.quadraticCurveTo(...at[0], ...at[1]);
-      points.at(-1).push(...at);
-    }
+    const line = deviceStroke(style.width * objectScale, style.pixelHinting);
+    const path = this.#outline(op, m, 6, () => strokeOutline(op.path, m, line, style));
     // グラデーションとビットマップの線は、線の形を別のレイヤーに描いてから、その形の中を塗る。
     const fill = style.fill && style.fill.type !== 'solid' ? style.fill : null;
     const space = fill && domMatrix(fill.matrix);
@@ -756,43 +791,20 @@ export class CanvasRenderer {
     const layer = space && !singular ? this.#acquireLayer() : null;
     const target = layer ? layer.ctx : ctx;
     resetTransform(target);
-    target.lineWidth = width;
-    target.lineJoin = style.join;
-    target.miterLimit = style.miterLimit ?? 3;
     const color = style.color ?? (fill ? fill.stops?.at(-1)?.color : style.fill.color); // 行列がつぶれたグラデーションは最後の色
-    target.strokeStyle = target.fillStyle = layer ? '#000' : css(color ?? { r: 0, g: 0, b: 0, a: 255 }, cx);
-    if (style.startCap === style.endCap) {
-      target.lineCap = style.startCap;
-      target.stroke(path);
-    } else {
-      // 始端と終端でキャップが違う線: キャップなしで描いてから、閉じていない部分パスの両端にキャップを足す（実機で確認）。
-      target.lineCap = 'butt';
-      target.stroke(path);
-      for (const sub of points) {
-        if (sub.closed) continue;
-        for (const [cap, end, step] of [[style.startCap, 0, 1], [style.endCap, sub.length - 1, -1]]) {
-          if (cap === 'butt') continue;
-          const [x, y] = sub[end];
-          let i = end + step;
-          while (sub[i] && sub[i][0] === x && sub[i][1] === y) i += step;
-          if (cap === 'round' || !sub[i]) {
-            target.beginPath();
-            target.arc(x, y, width / 2, 0, Math.PI * 2);
-            if (cap === 'round') target.fill();
-            continue;
-          }
-          // 四角: 端から外向きに、線幅の半分だけ延ばす。
-          const len = Math.hypot(x - sub[i][0], y - sub[i][1]);
-          const ux = ((x - sub[i][0]) / len) * (width / 2);
-          const uy = ((y - sub[i][1]) / len) * (width / 2);
-          target.beginPath();
-          target.moveTo(x - uy, y + ux);
-          target.lineTo(x - uy + ux, y + ux + uy);
-          target.lineTo(x + uy + ux, y - ux + uy);
-          target.lineTo(x + uy, y - ux);
-          target.fill();
-        }
+    target.fillStyle = layer ? '#000' : css(color ?? { r: 0, g: 0, b: 0, a: 255 }, cx);
+    if (path) target.fill(path, 'nonzero');
+    else {
+      const plain = new Path2D();
+      const x = (c, i) => line.snap(m.a * c[i] + m.c * c[i + 1] + m.tx), y = (c, i) => line.snap(m.b * c[i] + m.d * c[i + 1] + m.ty);
+      for (const c of op.path) {
+        if (c[0] === 'M') plain.moveTo(x(c, 1), y(c, 1));
+        else if (c[0] === 'L') plain.lineTo(x(c, 1), y(c, 1));
+        else if (c[0] === 'Q') plain.quadraticCurveTo(x(c, 1), y(c, 1), x(c, 3), y(c, 3));
+        else plain.closePath();
       }
+      Object.assign(target, { strokeStyle: target.fillStyle, lineWidth: line.width, lineCap: style.startCap, lineJoin: style.join, miterLimit: style.miterLimit ?? 3 });
+      target.stroke(plain);
     }
     if (!layer) return;
     // 線の形の中を、塗りの定義空間で塗る（キャンバス全体を覆う矩形を、その空間で描く）。

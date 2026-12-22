@@ -251,12 +251,17 @@ sharp at any size (only above 4K is it drawn coarser and enlarged). The rules we
 - **Different horizontal and vertical scales (`exactFit`)**: The blur and distance of filters and the corners of 9-slice scaling stretch separately in each
   direction. Text in device fonts takes its size from the vertical scale and is not stretched horizontally (the same applies when the `scaleX` and `scaleY` of a
   `TextField` differ).
+- **Density of edges**: The real player rounds vertices to 1/4 pixel, divides each pixel into 4×4, and counts what is inside at the top of each row. Flapp moves the
+  points of the outline so that the browser's drawing comes out close to this ([src/render/outline.js](src/render/outline.js)). There is a limit per frame on
+  rebuilding outlines. When a script draws thousands of lines every frame, for example, the rest is left to the browser's own drawing.
+- **Rotated text fields**: The real player does not show a `TextField` with a device font, border included, when it ends up rotated, skewed, or mirrored on the
+  screen. Flapp hides it in the same way only with `matchPlayer: true` (`match-player`). Otherwise it shows the field, because readable text matters more.
 
 What still differs from the real player:
 
-- The real player does not show a rotated, skewed, or mirrored `TextField` with a device font, border included, but Flapp shows it.
-- In SWFs of version 7 or earlier, the pixel boundaries of bitmaps drawn without smoothing can be off by one pixel at some scales.
-- The edges of slanted lines and curves are blended slightly differently.
+- The density of slanted edges differs slightly, depending on how the browser draws. Curves bulge about 0.05 pixels further out in the real player.
+- In SWFs of version 7 or earlier, the pixel boundaries of bitmaps drawn without smoothing match at most scales, but at odd scales (such as 1.2) they can be off
+  by one pixel.
 
 # Comparison with the real player
 

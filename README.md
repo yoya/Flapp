@@ -46,7 +46,7 @@ ES モジュールを読むので、ファイルではなく http で配信し�
 | `scale`、`salign` | CSS で決めた枠への、ステージの置き方（[詳細](DESIGN.md#大きさ入力音)）。`scale` は `showall`（既定）、`noborder`、`exactfit`、`noscale`。`salign` は寄せる辺で、`t`・`b`・`l`・`r` の組み合わせ |
 | `fullscreen-fit` | 全画面で縦横の比が合わないときの合わせ方。`contain`（全体を収める）、`cover`（余白なしで、はみ出しは切る）、`fill`（比を無視して引き伸ばす）。付けると、全画面の中に切り替えのボタンも出る |
 | `encoding` | SWF 5 以前の文字コード（省略するとブラウザの言語から決める） |
-| `match-player` | 実機が映さないものを映さない |
+| `match-player` | 実機が映さないもの（回転した端末のフォントの文字欄など）を映さない |
 | `flash-lite` | FSCommand2 を Flash Lite として実行する。携帯の SWF 向け（[詳細](DESIGN.md#flash-lite-の-fscommand2)） |
 
 - 大きさは SWF のステージの大きさです。CSS で幅と高さの両方を決めると、その枠いっぱいに映します（`width: 100%; height: 100vh` なら、ブラウザの枠いっぱい）。音は、ページを最初にクリックするかキーを押した後から鳴ります。

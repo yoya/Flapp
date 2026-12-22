@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Movie } from '../src/player/movie.js';
 import { placeStage } from '../src/player/view.js';
-import { deviceStroke } from '../src/render/canvas.js';
+import { deviceStroke, tieBreak, upright } from '../src/render/canvas.js';
 import { realTrace } from './helpers.js';
 
 const SCREEN = { width: 1728, height: 1117, ratio: 2 };
@@ -166,4 +166,16 @@ test('線の太さ: 大きさを変えた実機と同じ刻みで、装置の画
   assert.deepEqual([[0, 20.8], [1, 16], [2, 36.6], [2, 177.3], [3, 57.3]].map(([raw, v]) => deviceStroke(raw).snap(v)), [20.5, 16.5, 37, 177, 57.5]);
   assert.deepEqual([1.3, 2.6, 4, 5].map((raw) => deviceStroke(raw).snap(46.8)), [46.8, 46.8, 46.8, 46.8]);
   assert.deepEqual([deviceStroke(2.6, true).snap(72.8), deviceStroke(5.2, true).snap(150.8)], [73, 150.5]);
+});
+
+test('matchPlayer: 端末のフォントの文字欄が、実機で映る向き', () => {
+  const at = (a, b, c, d) => upright({ a: a / 10, b: b / 10, c: c / 10, d: d / 10, tx: 0, ty: 0 }); // 2 倍解像度
+  assert.deepEqual([at(1, 0, 0, 1), at(1, 0.002, 0, 1), at(1, 0, 0.002, 1), at(2, 0, 0, 0.5)], [true, true, true, true]);
+  assert.deepEqual([at(1, 0.0025, 0, 1), at(1, 0, 0.0025, 1), at(-1, 0, 0, 1), at(1, 0, 0, -1), at(-1, 0, 0, -1), at(0, 1, -1, 0)], [false, false, false, false, false, false]);
+});
+
+test('旧版の補間なしのビットマップ: 境目の点が倒れる向きは、拡大率の逆数の丸めで決まる', () => {
+  const after = [1, 2, 4, 6, 8, 10, 18, 1.25], before = [3, 5, 12, 15, 2.5, 7.5]; // 実機の画面で測った拡大率
+  assert.ok(after.every((z) => tieBreak(z, false) < 0) && before.every((z) => tieBreak(z, false) > 0));
+  assert.ok(tieBreak(2, true) > 0);
 });
